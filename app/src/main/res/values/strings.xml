@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Talim AI</string>
+    <string name="accessibility_service_label">Talim AI Screen Control &amp; Reader</string>
+    <string name="accessibility_service_desc">Lets Talim AI read your current screen content, answer questions instantly with Gemini, and tap, scroll, type, or navigate apps when you ask.</string>
+    <string name="notif_listener_label">Talim AI Notification Reader</string>
+    <string name="notif_channel_orb">Talim Floating Orb &amp; Agent</string>
+    <string name="notif_channel_orb_desc">Shows status while the floating Talim AI orb or screen control agent is active.</string>
+</resources>

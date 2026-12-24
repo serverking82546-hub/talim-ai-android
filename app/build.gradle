@@ -1,0 +1,79 @@
+plugins {
+    id 'com.android.application'
+}
+
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+
+def cfgProp = { String key ->
+    def v = System.getenv(key) ?: localProps.getProperty(key, '')
+    return v.replace('\\', '\\\\').replace('"', '\\"')
+}
+
+android {
+    namespace 'com.talim.ai'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.talim.ai'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0.0'
+
+        buildConfigField 'String', 'DEFAULT_SUPABASE_URL', "\"${cfgProp('SUPABASE_URL')}\""
+        buildConfigField 'String', 'DEFAULT_SUPABASE_ANON_KEY', "\"${cfgProp('SUPABASE_ANON_KEY')}\""
+        buildConfigField 'String', 'DEFAULT_GEMINI_API_KEY', "\"${cfgProp('GEMINI_API_KEY')}\""
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv('KEYSTORE_PATH')
+            if (ksPath != null && !ksPath.isEmpty()) {
+                storeFile file(ksPath)
+                storePassword System.getenv('KEYSTORE_PASSWORD') ?: ''
+                keyAlias System.getenv('KEY_ALIAS') ?: ''
+                keyPassword System.getenv('KEY_PASSWORD') ?: ''
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+            debuggable true
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (System.getenv('KEYSTORE_PATH')) {
+                signingConfig signingConfigs.release
+            }
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    packaging {
+        resources {
+            excludes += '/META-INF/{AL2.0,LGPL2.1}'
+        }
+    }
+}
+
+dependencies {
+    // Zero external runtime dependencies for ultra-small, instant-start APK!
+    // Uses native Android SDK (AccessibilityService, NotificationListenerService,
+    // SpeechRecognizer, TextToSpeech, Keystore AES-GCM, WindowManager, HttpsURLConnection).
+}

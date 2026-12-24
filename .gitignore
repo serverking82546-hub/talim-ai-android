@@ -1,0 +1,29 @@
+# Build outputs
+.gradle/
+build/
+build-local/
+app/build/
+out/
+dist/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Secrets & local config
+local.properties
+*.jks
+*.keystore
+signing.properties
+.env
+.env.*
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/

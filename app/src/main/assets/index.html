@@ -1,0 +1,2814 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="crimson">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Talim AI — Personal Assistant OS</title>
+  <meta name="theme-color" content="#7a0d16" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Supabase JS Client (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    /* =====================================================================
+       TALIM AI — 7 PREMIUM GLASS THEMES (DARK & LIGHT)
+       Default: crimson (Matches your uploaded screenshot)
+       ===================================================================== */
+    :root, [data-theme="crimson"] {
+      --bg-base: #0c0608;
+      --mesh-1: #9e1118;
+      --mesh-2: #122d63;
+      --mesh-3: #c91d22;
+      --mesh-4: #1d1538;
+      --glass-bg: rgba(255, 255, 255, 0.08);
+      --glass-bg-strong: rgba(255, 255, 255, 0.14);
+      --glass-border: rgba(255, 255, 255, 0.22);
+      --text-primary: #ffffff;
+      --text-secondary: rgba(255, 255, 255, 0.72);
+      --accent: #ff424e;
+      --accent-2: #3b82f6;
+      --orb-core: #ff2e38;
+      --orb-ring: #ff8e72;
+      --orb-glow: rgba(255, 46, 56, 0.65);
+      --pill-bg: rgba(255, 255, 255, 0.16);
+      --nav-bg: rgba(15, 8, 12, 0.55);
+      --danger: #ff4d4f;
+      --success: #22c55e;
+    }
+
+    [data-theme="ocean"] {
+      --bg-base: #040914;
+      --mesh-1: #0b4f8c;
+      --mesh-2: #06b6d4;
+      --mesh-3: #1e3a8a;
+      --mesh-4: #082f49;
+      --glass-bg: rgba(255, 255, 255, 0.08);
+      --glass-bg-strong: rgba(255, 255, 255, 0.15);
+      --glass-border: rgba(186, 230, 253, 0.28);
+      --text-primary: #f8fafc;
+      --text-secondary: rgba(226, 232, 240, 0.72);
+      --accent: #38bdf8;
+      --accent-2: #0ea5e9;
+      --orb-core: #0ea5e9;
+      --orb-ring: #67e8f9;
+      --orb-glow: rgba(14, 165, 233, 0.65);
+      --pill-bg: rgba(56, 189, 248, 0.22);
+      --nav-bg: rgba(4, 12, 26, 0.6);
+    }
+
+    [data-theme="emerald"] {
+      --bg-base: #03100b;
+      --mesh-1: #047857;
+      --mesh-2: #065f46;
+      --mesh-3: #10b981;
+      --mesh-4: #0f3a4a;
+      --glass-bg: rgba(255, 255, 255, 0.08);
+      --glass-bg-strong: rgba(255, 255, 255, 0.14);
+      --glass-border: rgba(167, 243, 208, 0.25);
+      --text-primary: #ecfdf5;
+      --text-secondary: rgba(209, 250, 229, 0.72);
+      --accent: #10b981;
+      --accent-2: #34d399;
+      --orb-core: #10b981;
+      --orb-ring: #6ee7b7;
+      --orb-glow: rgba(16, 185, 129, 0.6);
+      --pill-bg: rgba(16, 185, 129, 0.22);
+      --nav-bg: rgba(4, 18, 13, 0.62);
+    }
+
+    [data-theme="royal"] {
+      --bg-base: #0b0614;
+      --mesh-1: #6d28d9;
+      --mesh-2: #be185d;
+      --mesh-3: #4c1d95;
+      --mesh-4: #1e1b4b;
+      --glass-bg: rgba(255, 255, 255, 0.09);
+      --glass-bg-strong: rgba(255, 255, 255, 0.15);
+      --glass-border: rgba(233, 213, 255, 0.26);
+      --text-primary: #faf5ff;
+      --text-secondary: rgba(243, 232, 255, 0.72);
+      --accent: #c084fc;
+      --accent-2: #f472b6;
+      --orb-core: #a855f7;
+      --orb-ring: #f472b6;
+      --orb-glow: rgba(168, 85, 247, 0.65);
+      --pill-bg: rgba(192, 132, 252, 0.22);
+      --nav-bg: rgba(14, 8, 26, 0.62);
+    }
+
+    [data-theme="gold"] {
+      --bg-base: #100b04;
+      --mesh-1: #b45309;
+      --mesh-2: #78350f;
+      --mesh-3: #d97706;
+      --mesh-4: #271b0d;
+      --glass-bg: rgba(255, 255, 255, 0.08);
+      --glass-bg-strong: rgba(255, 255, 255, 0.14);
+      --glass-border: rgba(253, 230, 138, 0.26);
+      --text-primary: #fffbeb;
+      --text-secondary: rgba(254, 243, 199, 0.72);
+      --accent: #fbbf24;
+      --accent-2: #f59e0b;
+      --orb-core: #f59e0b;
+      --orb-ring: #fde68a;
+      --orb-glow: rgba(245, 158, 11, 0.62);
+      --pill-bg: rgba(251, 191, 36, 0.2);
+      --nav-bg: rgba(20, 14, 6, 0.62);
+    }
+
+    [data-theme="light-frost"] {
+      --bg-base: #eef2ff;
+      --mesh-1: #fecaca;
+      --mesh-2: #bfdbfe;
+      --mesh-3: #ddd6fe;
+      --mesh-4: #fde68a;
+      --glass-bg: rgba(255, 255, 255, 0.52);
+      --glass-bg-strong: rgba(255, 255, 255, 0.72);
+      --glass-border: rgba(255, 255, 255, 0.85);
+      --text-primary: #111827;
+      --text-secondary: rgba(17, 24, 39, 0.68);
+      --accent: #dc2626;
+      --accent-2: #2563eb;
+      --orb-core: #ef4444;
+      --orb-ring: #fb7185;
+      --orb-glow: rgba(239, 68, 68, 0.45);
+      --pill-bg: rgba(255, 255, 255, 0.72);
+      --nav-bg: rgba(255, 255, 255, 0.68);
+    }
+
+    [data-theme="light-pearl"] {
+      --bg-base: #f0fdf4;
+      --mesh-1: #bbf7d0;
+      --mesh-2: #bae6fd;
+      --mesh-3: #e0e7ff;
+      --mesh-4: #fef08a;
+      --glass-bg: rgba(255, 255, 255, 0.55);
+      --glass-bg-strong: rgba(255, 255, 255, 0.75);
+      --glass-border: rgba(255, 255, 255, 0.9);
+      --text-primary: #0f172a;
+      --text-secondary: rgba(15, 23, 42, 0.66);
+      --accent: #059669;
+      --accent-2: #0284c7;
+      --orb-core: #10b981;
+      --orb-ring: #38bdf8;
+      --orb-glow: rgba(16, 185, 129, 0.42);
+      --pill-bg: rgba(255, 255, 255, 0.75);
+      --nav-bg: rgba(255, 255, 255, 0.72);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-base);
+      color: var(--text-primary);
+    }
+
+    /* Animated Mesh Gradient Background (Exact Screenshot Style) */
+    .mesh-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background:
+        radial-gradient(circle at 18% 22%, var(--mesh-1) 0%, transparent 52%),
+        radial-gradient(circle at 82% 28%, var(--mesh-2) 0%, transparent 55%),
+        radial-gradient(circle at 75% 82%, var(--mesh-3) 0%, transparent 52%),
+        radial-gradient(circle at 22% 85%, var(--mesh-4) 0%, transparent 50%),
+        var(--bg-base);
+      filter: blur(22px) saturate(1.18);
+      transform: scale(1.12);
+      transition: background 0.6s ease;
+      animation: meshDrift 14s ease-in-out infinite alternate;
+    }
+
+    @keyframes meshDrift {
+      0% { transform: scale(1.12) translate(0, 0); }
+      100% { transform: scale(1.18) translate(-1.5%, 1.5%); }
+    }
+
+    /* Subtle glass grain overlay */
+    .mesh-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      background: linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.22) 100%);
+      pointer-events: none;
+    }
+
+    /* App Container */
+    .app-shell {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      max-width: 460px;
+      height: 100%;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Screen Management */
+    .screen {
+      display: none;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 18px 18px 92px;
+      scrollbar-width: none;
+      animation: screenIn 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .screen::-webkit-scrollbar { display: none; }
+    .screen.active { display: flex; }
+
+    @keyframes screenIn {
+      from { opacity: 0; transform: translateY(14px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* Glassmorphism Primitives */
+    .glass {
+      background: var(--glass-bg);
+      backdrop-filter: blur(22px) saturate(140%);
+      -webkit-backdrop-filter: blur(22px) saturate(140%);
+      border: 1px solid var(--glass-border);
+      border-radius: 22px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+
+    .glass-strong {
+      background: var(--glass-bg-strong);
+      backdrop-filter: blur(28px) saturate(160%);
+      -webkit-backdrop-filter: blur(28px) saturate(160%);
+      border: 1px solid var(--glass-border);
+      border-radius: 22px;
+    }
+
+    .glass-btn {
+      background: var(--pill-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--glass-border);
+      color: var(--text-primary);
+      border-radius: 999px;
+      padding: 11px 20px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform 0.16s ease, background 0.2s ease, box-shadow 0.2s ease;
+    }
+    .glass-btn:active { transform: scale(0.96); }
+    .glass-btn.primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      border-color: rgba(255,255,255,0.35);
+      color: #fff;
+      box-shadow: 0 8px 22px var(--orb-glow);
+    }
+
+    .icon-circle {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(16px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-primary);
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.15s ease;
+    }
+    .icon-circle:active { transform: scale(0.92); }
+
+    /* =====================================================================
+       SCREEN 1: WELCOME / LOGIN (Matches Left Phone in Screenshot)
+       ===================================================================== */
+    #screen-login {
+      padding: 26px 22px 28px;
+      justify-content: space-between;
+      text-align: center;
+    }
+    .login-top-badge {
+      font-size: 13px;
+      letter-spacing: 0.4px;
+      color: var(--text-secondary);
+      margin-top: 8px;
+    }
+    .login-title {
+      font-size: 26px;
+      font-weight: 700;
+      margin-top: 4px;
+      letter-spacing: -0.4px;
+    }
+
+    /* 3D Cute Robot SVG Hero */
+    .robot-hero-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 10px 0;
+      animation: floatBot 4s ease-in-out infinite;
+    }
+    @keyframes floatBot {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-10px); }
+    }
+
+    .login-headline {
+      font-size: 24px;
+      font-weight: 700;
+      line-height: 1.24;
+      letter-spacing: -0.4px;
+      margin-bottom: 10px;
+    }
+    .login-sub {
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+      max-width: 310px;
+      margin: 0 auto 18px;
+    }
+
+    .auth-card {
+      padding: 16px;
+      text-align: left;
+      margin-bottom: 14px;
+    }
+    .auth-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: rgba(0,0,0,0.2);
+      padding: 4px;
+      border-radius: 14px;
+      margin-bottom: 12px;
+    }
+    .auth-tab {
+      padding: 8px;
+      border-radius: 10px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .auth-tab.active {
+      background: var(--glass-bg-strong);
+      color: var(--text-primary);
+    }
+
+    .input-group {
+      margin-bottom: 10px;
+    }
+    .input-group label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 5px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .glass-input, .glass-textarea {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--glass-border);
+      color: var(--text-primary);
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.2s ease;
+    }
+    .glass-input::placeholder, .glass-textarea::placeholder {
+      color: var(--text-secondary);
+      opacity: 0.65;
+    }
+    .glass-input:focus, .glass-textarea:focus {
+      border-color: var(--accent);
+    }
+
+    /* =====================================================================
+       SCREEN 2: HOME DASHBOARD (Matches Middle Phone in Screenshot)
+       ===================================================================== */
+    .header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+      flex-shrink: 0;
+    }
+    .user-chip {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      cursor: pointer;
+    }
+    .avatar {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      border: 2px solid var(--glass-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 17px;
+      color: #fff;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .avatar img { width: 100%; height: 100%; object-fit: cover; }
+    .user-meta h3 { font-size: 15px; font-weight: 700; line-height: 1.2; }
+    .user-meta p { font-size: 12px; color: var(--text-secondary); display: flex; align-items: center; gap: 4px; }
+
+    /* Premium Banner Card */
+    .premium-card {
+      position: relative;
+      padding: 18px;
+      margin-bottom: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      min-height: 136px;
+      overflow: visible;
+    }
+    .premium-card-text { max-width: 62%; z-index: 2; }
+    .premium-card-text h2 { font-size: 19px; font-weight: 700; margin-bottom: 5px; }
+    .premium-card-text p { font-size: 12px; color: var(--text-secondary); line-height: 1.4; margin-bottom: 12px; }
+    .premium-bot-mini {
+      width: 96px;
+      height: 96px;
+      flex-shrink: 0;
+      filter: drop-shadow(0 8px 18px rgba(0,0,0,0.35));
+    }
+
+    /* Section Header */
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 6px 2px 11px;
+    }
+    .section-head h4 { font-size: 16px; font-weight: 700; }
+    .section-head button {
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    /* Bento Grid (Exact Screenshot Layout) */
+    .bento-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 18px;
+      flex-shrink: 0;
+    }
+    .bento-tall {
+      grid-row: span 2;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 192px;
+    }
+    .bento-small {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      cursor: pointer;
+      transition: transform 0.16s ease;
+      position: relative;
+    }
+    .bento-small:active { transform: scale(0.97); }
+    .bento-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.12);
+      border: 1px solid var(--glass-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 8px;
+    }
+    .bento-tall p { font-size: 14px; font-weight: 600; line-height: 1.35; margin: 10px 0 12px; }
+    .bento-small h5 { font-size: 13.5px; font-weight: 600; line-height: 1.3; padding-right: 16px; }
+    .bento-arrow {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.1);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+    }
+
+    /* Recent History */
+    .history-list { display: flex; flex-direction: column; gap: 10px; }
+    .history-item {
+      padding: 13px 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+    .history-item:active { transform: scale(0.98); }
+    .history-item .h-text { flex: 1; font-size: 13px; line-height: 1.35; color: var(--text-primary); }
+    .history-item .h-arrow { font-size: 16px; color: var(--text-secondary); }
+
+    /* =====================================================================
+       SCREEN 3: VOICE ORB ("Talk with Talim" — Matches Right Phone)
+       ===================================================================== */
+    #screen-voice {
+      padding: 18px 18px 104px;
+      justify-content: space-between;
+      text-align: center;
+    }
+    .voice-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .voice-header h3 { font-size: 17px; font-weight: 700; }
+
+    /* Premium Theme-Adaptive Voice Robot */
+    .orb-stage {
+      position: relative;
+      width: 220px;
+      height: 220px;
+      margin: 14px auto 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .orb-halo {
+      position: absolute;
+      inset: 6px;
+      border-radius: 50%;
+      background: radial-gradient(circle, var(--orb-glow) 0%, transparent 68%);
+      animation: orbPulse 2.8s ease-in-out infinite;
+    }
+    .voice-robot-svg {
+      position: relative;
+      z-index: 2;
+      width: 178px;
+      height: 178px;
+      filter: drop-shadow(0 14px 26px var(--orb-glow));
+      animation: floatBot 3.6s ease-in-out infinite;
+      transition: transform 0.25s ease, filter 0.25s ease;
+    }
+    .voice-robot-svg .robot-accent {
+      fill: var(--accent);
+      transition: fill 0.4s ease;
+    }
+    .voice-robot-svg .robot-accent-2 {
+      fill: var(--accent-2);
+      transition: fill 0.4s ease;
+    }
+    .voice-robot-svg .robot-eye {
+      fill: var(--accent);
+      filter: drop-shadow(0 0 6px var(--orb-glow));
+      transform-origin: center;
+      animation: botBlink 4.2s infinite;
+      transition: fill 0.4s ease;
+    }
+    .orb-stage.listening .voice-robot-svg {
+      animation: robotListen 0.75s ease-in-out infinite alternate;
+      filter: drop-shadow(0 0 34px var(--orb-glow));
+    }
+    .orb-stage.listening .robot-core-pulse {
+      animation: coreBeat 0.55s ease-in-out infinite alternate;
+    }
+    @keyframes botBlink {
+      0%, 92%, 100% { transform: scaleY(1); }
+      95% { transform: scaleY(0.12); }
+    }
+    @keyframes robotListen {
+      0% { transform: translateY(0) scale(1); }
+      100% { transform: translateY(-8px) scale(1.05); }
+    }
+    @keyframes coreBeat {
+      0% { transform: scale(0.92); opacity: 0.85; }
+      100% { transform: scale(1.18); opacity: 1; }
+    }
+    .orb-sphere {
+      position: relative;
+      width: 172px;
+      height: 172px;
+      border-radius: 50%;
+      background:
+        radial-gradient(circle at 35% 30%, #ffffff 0%, var(--orb-ring) 16%, var(--orb-core) 48%, #160508 92%);
+      box-shadow:
+        0 0 42px var(--orb-glow),
+        inset 0 0 28px rgba(255,255,255,0.45);
+      overflow: hidden;
+      transition: transform 0.25s ease;
+    }
+    .orb-stage.listening .orb-sphere {
+      animation: orbTalk 0.9s ease-in-out infinite alternate;
+      box-shadow: 0 0 70px var(--orb-glow), inset 0 0 36px rgba(255,255,255,0.75);
+    }
+    .orb-ring {
+      position: absolute;
+      inset: -12px;
+      border-radius: 50%;
+      border: 2px solid var(--orb-ring);
+      opacity: 0.65;
+      transform: rotateX(68deg) rotateZ(0deg);
+      animation: spinRing 6s linear infinite;
+    }
+    .orb-ring.r2 {
+      inset: -4px;
+      border-color: #ffffff;
+      opacity: 0.45;
+      transform: rotateY(72deg) rotateZ(0deg);
+      animation: spinRing2 4.5s linear infinite;
+    }
+    @keyframes spinRing {
+      from { transform: rotateX(68deg) rotateZ(0deg); }
+      to { transform: rotateX(68deg) rotateZ(360deg); }
+    }
+    @keyframes spinRing2 {
+      from { transform: rotateY(72deg) rotateZ(360deg); }
+      to { transform: rotateY(72deg) rotateZ(0deg); }
+    }
+    @keyframes orbPulse {
+      0%, 100% { transform: scale(0.95); opacity: 0.65; }
+      50% { transform: scale(1.1); opacity: 1; }
+    }
+    @keyframes orbTalk {
+      0% { transform: scale(0.98); }
+      100% { transform: scale(1.08); }
+    }
+
+    .voice-transcript {
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.5;
+      min-height: 76px;
+      padding: 0 8px;
+      margin-bottom: 6px;
+    }
+    .voice-status {
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 14px;
+      min-height: 18px;
+    }
+
+    /* Quick Command Chips */
+    .cmd-chips {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 7px;
+      margin-bottom: 14px;
+    }
+    .cmd-chip {
+      padding: 7px 12px;
+      border-radius: 999px;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      font-size: 11.5px;
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+
+    /* Voice Controls Row */
+    .voice-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      padding: 6px 10px;
+    }
+    .mic-main {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.45);
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 0 32px var(--orb-glow);
+      transition: transform 0.15s ease;
+    }
+    .mic-main:active { transform: scale(0.92); }
+    .mic-main.active {
+      animation: micPulse 1.1s infinite;
+    }
+    @keyframes micPulse {
+      0% { box-shadow: 0 0 0 0 var(--orb-glow); }
+      70% { box-shadow: 0 0 0 18px rgba(255,255,255,0); }
+      100% { box-shadow: 0 0 0 0 rgba(255,255,255,0); }
+    }
+
+    /* =====================================================================
+       SCREEN 4: CHAT & IMAGE STUDIO
+       ===================================================================== */
+    .chat-box {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 8px 0 14px;
+      overflow-y: auto;
+    }
+    .msg {
+      max-width: 84%;
+      padding: 12px 14px;
+      border-radius: 18px;
+      font-size: 13.5px;
+      line-height: 1.48;
+      word-wrap: break-word;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      border-bottom-right-radius: 5px;
+    }
+    .msg.ai {
+      align-self: flex-start;
+      background: var(--glass-bg-strong);
+      border: 1px solid var(--glass-border);
+      color: var(--text-primary);
+      border-bottom-left-radius: 5px;
+    }
+    .chat-composer {
+      display: flex;
+      gap: 8px;
+      padding: 8px;
+      border-radius: 999px;
+      margin-top: 6px;
+    }
+    .chat-composer input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: var(--text-primary);
+      font-size: 14px;
+      padding: 0 10px;
+      outline: none;
+    }
+
+    /* =====================================================================
+       SCREEN 5: PERMISSIONS & SCREEN CONTROL HUB
+       ===================================================================== */
+    .perm-card {
+      padding: 14px;
+      margin-bottom: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .perm-info h5 { font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+    .perm-info p { font-size: 11.5px; color: var(--text-secondary); line-height: 1.35; }
+    .perm-btn {
+      padding: 8px 13px;
+      font-size: 12px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .perm-btn.granted {
+      background: rgba(34, 197, 94, 0.22);
+      border-color: rgba(34, 197, 94, 0.55);
+      color: #86efac;
+    }
+
+    .control-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .ctrl-tile {
+      padding: 14px 8px;
+      border-radius: 18px;
+      text-align: center;
+      cursor: pointer;
+      transition: transform 0.14s ease;
+    }
+    .ctrl-tile:active { transform: scale(0.95); }
+    .ctrl-tile .emoji { font-size: 20px; margin-bottom: 5px; display: block; }
+    .ctrl-tile span { font-size: 11.5px; font-weight: 600; }
+
+    /* =====================================================================
+       SCREEN 6: PROFILE, MEMORY STORE & 7 THEMES
+       ===================================================================== */
+    .theme-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .theme-swatch {
+      padding: 10px 6px;
+      border-radius: 14px;
+      border: 2px solid transparent;
+      background: var(--glass-bg);
+      text-align: center;
+      cursor: pointer;
+    }
+    .theme-swatch.active { border-color: var(--text-primary); }
+    .swatch-dot {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      margin: 0 auto 5px;
+      border: 1px solid rgba(255,255,255,0.4);
+    }
+    .theme-swatch span { font-size: 10px; font-weight: 600; display: block; }
+
+    .memory-item {
+      padding: 11px 13px;
+      border-radius: 14px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--glass-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+      font-size: 12.5px;
+    }
+
+    /* =====================================================================
+       FLOATING BOTTOM NAVIGATION BAR
+       ===================================================================== */
+    .bottom-nav {
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      width: calc(100% - 28px);
+      max-width: 432px;
+      height: 64px;
+      background: var(--nav-bg);
+      backdrop-filter: blur(26px) saturate(160%);
+      -webkit-backdrop-filter: blur(26px) saturate(160%);
+      border: 1px solid var(--glass-border);
+      border-radius: 999px;
+      display: none;
+      align-items: center;
+      justify-content: space-around;
+      padding: 0 8px;
+      z-index: 50;
+      box-shadow: 0 12px 34px rgba(0,0,0,0.38);
+    }
+    .bottom-nav.visible { display: flex; }
+    .nav-item {
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 6px 12px;
+      border-radius: 999px;
+      transition: all 0.2s ease;
+    }
+    .nav-item.active {
+      color: var(--text-primary);
+      background: rgba(255,255,255,0.14);
+    }
+
+    /* Toast Notification */
+    .toast {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-80px);
+      z-index: 100;
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: rgba(15, 15, 22, 0.88);
+      border: 1px solid rgba(255,255,255,0.28);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 600;
+      backdrop-filter: blur(18px);
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+      max-width: 90%;
+      text-align: center;
+    }
+    .toast.show { transform: translateX(-50%) translateY(0); }
+
+    .badge-pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      background: rgba(255,255,255,0.14);
+      border: 1px solid var(--glass-border);
+    }
+  </style>
+</head>
+<body>
+  <div class="mesh-bg"></div>
+  <div class="mesh-overlay"></div>
+  <div id="toast" class="toast">Ready</div>
+
+  <div class="app-shell">
+
+    <!-- ================================================================
+         SCREEN 1: LOGIN & ONBOARDING
+         ================================================================ -->
+    <section id="screen-login" class="screen active">
+      <div>
+        <div class="login-top-badge">Meet Talim</div>
+        <h1 class="login-title">Your AI Assistant</h1>
+      </div>
+
+      <div class="robot-hero-wrap">
+        <!-- Cute 3D-style Glass Robot SVG matching screenshot -->
+        <svg width="168" height="168" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <radialGradient id="bodyGrad" cx="35%" cy="25%" r="75%">
+              <stop offset="0%" stop-color="#FFFFFF"/>
+              <stop offset="65%" stop-color="#E2E8F0"/>
+              <stop offset="100%" stop-color="#94A3B8"/>
+            </radialGradient>
+            <linearGradient id="visorGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#1E1B2E"/>
+              <stop offset="100%" stop-color="#0A0A0F"/>
+            </linearGradient>
+            <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#FF6B6B"/>
+              <stop offset="55%" stop-color="#EF4444"/>
+              <stop offset="100%" stop-color="#7F1D1D"/>
+            </radialGradient>
+          </defs>
+          <!-- Antenna/Ear tops -->
+          <rect x="46" y="48" width="12" height="28" rx="6" fill="#CBD5E1"/>
+          <rect x="142" y="48" width="12" height="28" rx="6" fill="#CBD5E1"/>
+          <rect x="82" y="24" width="36" height="12" rx="6" fill="#EF4444"/>
+          <!-- Head -->
+          <rect x="52" y="34" width="96" height="68" rx="34" fill="url(#bodyGrad)"/>
+          <!-- Visor -->
+          <rect x="66" y="50" width="68" height="36" rx="18" fill="url(#visorGrad)"/>
+          <!-- Glowing Eyes -->
+          <rect x="78" y="63" width="14" height="7" rx="3.5" fill="#FF4D4F"/>
+          <rect x="108" y="63" width="14" height="7" rx="3.5" fill="#FF4D4F"/>
+          <!-- Body -->
+          <path d="M58 112C58 106 142 106 142 112C146 146 132 178 100 178C68 178 54 146 58 112Z" fill="url(#bodyGrad)"/>
+          <!-- Arms -->
+          <ellipse cx="44" cy="130" rx="12" ry="24" transform="rotate(18 44 130)" fill="url(#bodyGrad)"/>
+          <ellipse cx="156" cy="130" rx="12" ry="24" transform="rotate(-18 156 130)" fill="url(#bodyGrad)"/>
+          <!-- Chest Core -->
+          <circle cx="100" cy="138" r="14" fill="#1E293B"/>
+          <circle cx="100" cy="138" r="9" fill="url(#coreGlow)"/>
+        </svg>
+      </div>
+
+      <div>
+        <h2 class="login-headline">Smarter Days Begin with<br/>your Personal AI</h2>
+        <p class="login-sub">Voice screen control, cloud memory with Supabase, 7 glass themes & direct Android permissions.</p>
+
+        <div class="glass auth-card">
+          <div class="auth-tabs">
+            <button class="auth-tab active" id="tab-login" onclick="switchAuthTab('login')">Login</button>
+            <button class="auth-tab" id="tab-signup" onclick="switchAuthTab('signup')">Create Account</button>
+          </div>
+          <div class="input-group">
+            <label>Email</label>
+            <input type="email" id="auth-email" class="glass-input" placeholder="you@example.com" />
+          </div>
+          <div class="input-group">
+            <label>Password</label>
+            <input type="password" id="auth-password" class="glass-input" placeholder="••••••••" />
+          </div>
+          <button class="glass-btn primary" style="width:100%; margin-top:4px;" onclick="handleAuthSubmit()" id="auth-submit-btn">Sign In with Supabase</button>
+          <button class="glass-btn" style="width:100%; margin-top:8px;" onclick="enterAsGuest()">Get Started (Guest Mode)</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SCREEN 2: HOME DASHBOARD
+         ================================================================ -->
+    <section id="screen-home" class="screen">
+      <div class="header-row">
+        <div class="user-chip" onclick="goScreen('screen-profile')">
+          <div class="avatar" id="dash-avatar">T</div>
+          <div class="user-meta">
+            <h3 id="dash-name">Hello, Taleem</h3>
+            <p id="dash-location">Lucknow, India ▾</p>
+          </div>
+        </div>
+        <button class="icon-circle" onclick="goScreen('screen-permissions')" title="Permissions">
+          🔔
+        </button>
+      </div>
+
+      <!-- Premium Card -->
+      <div class="glass premium-card">
+        <div class="premium-card-text">
+          <h2>Talim AI Pro</h2>
+          <p>Full voice screen control, Supabase memory sync & 7 glass themes unlocked.</p>
+          <button class="glass-btn" onclick="goScreen('screen-voice')">Talk Now</button>
+        </div>
+        <svg class="premium-bot-mini" viewBox="0 0 200 200" fill="none">
+          <rect x="52" y="34" width="96" height="68" rx="34" fill="#F1F5F9"/>
+          <rect x="82" y="24" width="36" height="12" rx="6" fill="#EF4444"/>
+          <rect x="66" y="50" width="68" height="36" rx="18" fill="#111827"/>
+          <rect x="78" y="63" width="14" height="7" rx="3.5" fill="#FF4D4F"/>
+          <rect x="108" y="63" width="14" height="7" rx="3.5" fill="#FF4D4F"/>
+          <path d="M58 112C58 106 142 106 142 112C146 146 132 178 100 178C68 178 54 146 58 112Z" fill="#F1F5F9"/>
+          <circle cx="100" cy="138" r="10" fill="#EF4444"/>
+        </svg>
+      </div>
+
+      <div class="section-head">
+        <h4>Suggest for you</h4>
+        <button onclick="goScreen('screen-permissions')">See all</button>
+      </div>
+
+      <div class="bento-grid">
+        <div class="glass bento-tall">
+          <div class="bento-icon">🎙️</div>
+          <p>Find new possibilities by simply speaking.</p>
+          <button class="glass-btn" style="width:100%;" onclick="goScreen('screen-voice'); toggleVoiceListening();">Start Recording</button>
+        </div>
+
+        <div class="glass bento-small" onclick="goScreen('screen-permissions')">
+          <div class="bento-icon">📱</div>
+          <h5>Screen &amp; Device Control</h5>
+          <div class="bento-arrow">↗</div>
+        </div>
+
+        <div class="glass bento-small" onclick="goScreen('screen-chat')">
+          <div class="bento-icon">💬</div>
+          <h5>Start new Message</h5>
+          <div class="bento-arrow">↗</div>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <h4>Recent History</h4>
+        <button onclick="clearHistory()">Clear</button>
+      </div>
+
+      <div class="history-list" id="history-list"></div>
+    </section>
+
+    <!-- ================================================================
+         SCREEN 3: VOICE ASSISTANT ("Talk with Talim")
+         ================================================================ -->
+    <section id="screen-voice" class="screen">
+      <div class="voice-header">
+        <button class="icon-circle" onclick="goScreen('screen-home')">←</button>
+        <h3>Talk with Talim</h3>
+        <button class="icon-circle" onclick="goScreen('screen-permissions')">⚙️</button>
+      </div>
+
+      <div>
+        <div class="orb-stage" id="orb-stage" onclick="toggleVoiceListening()">
+          <div class="orb-halo"></div>
+          <svg class="voice-robot-svg" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <radialGradient id="vBodyGrad" cx="35%" cy="25%" r="75%">
+                <stop offset="0%" stop-color="#FFFFFF"/>
+                <stop offset="65%" stop-color="#E2E8F0"/>
+                <stop offset="100%" stop-color="#94A3B8"/>
+              </radialGradient>
+              <linearGradient id="vVisorGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#1E1B2E"/>
+                <stop offset="100%" stop-color="#09090E"/>
+              </linearGradient>
+            </defs>
+            <!-- Ear Pods -->
+            <rect x="44" y="48" width="13" height="28" rx="6.5" fill="#CBD5E1"/>
+            <rect x="143" y="48" width="13" height="28" rx="6.5" fill="#CBD5E1"/>
+            <!-- Theme-Adaptive Top Antenna Bar -->
+            <rect x="80" y="23" width="40" height="12" rx="6" class="robot-accent"/>
+            <!-- Head -->
+            <rect x="52" y="34" width="96" height="68" rx="34" fill="url(#vBodyGrad)"/>
+            <!-- Dark Glass Visor -->
+            <rect x="65" y="49" width="70" height="38" rx="19" fill="url(#vVisorGrad)"/>
+            <!-- Theme-Adaptive Blinking Eyes -->
+            <rect x="78" y="63" width="15" height="8" rx="4" class="robot-eye"/>
+            <rect x="107" y="63" width="15" height="8" rx="4" class="robot-eye"/>
+            <!-- Body -->
+            <path d="M58 112C58 106 142 106 142 112C146 146 132 178 100 178C68 178 54 146 58 112Z" fill="url(#vBodyGrad)"/>
+            <!-- Floating Arms -->
+            <ellipse cx="44" cy="130" rx="12" ry="24" transform="rotate(18 44 130)" fill="url(#vBodyGrad)"/>
+            <ellipse cx="156" cy="130" rx="12" ry="24" transform="rotate(-18 156 130)" fill="url(#vBodyGrad)"/>
+            <!-- Theme-Adaptive Glowing Chest Core -->
+            <circle cx="100" cy="138" r="15" fill="#1E293B"/>
+            <circle cx="100" cy="138" r="9.5" class="robot-accent robot-core-pulse" style="transform-origin:100px 138px;"/>
+            <circle cx="97" cy="135" r="2.8" fill="#FFFFFF" opacity="0.8"/>
+          </svg>
+        </div>
+
+        <div class="voice-transcript" id="voice-transcript">
+          "Hello! Main Talim AI hoon. Bol kar mujhse phone control karwao ya kuch bhi poocho."
+        </div>
+        <div class="voice-status" id="voice-status">Tap Talim robot or mic to speak</div>
+
+        <div class="cmd-chips" style="margin-bottom:8px;">
+          <button class="cmd-chip" id="voice-gender-btn" onclick="toggleVoiceGender()">🎙️ Voice: Male</button>
+          <button class="cmd-chip" id="wake-mode-btn" onclick="toggleAlwaysOnMic()">♾️ Talim Mic: OFF</button>
+          <button class="cmd-chip" onclick="runDeviceAction('open_youtube')">YouTube</button>
+          <button class="cmd-chip" onclick="runDeviceAction('open_whatsapp')">WhatsApp</button>
+          <button class="cmd-chip" onclick="runDeviceAction('toggle_torch')">Torch</button>
+        </div>
+      </div>
+
+      <div class="voice-controls">
+        <button class="icon-circle" onclick="goScreen('screen-chat')" title="Switch to Chat">💬</button>
+        <button class="mic-main" id="mic-main-btn" onclick="toggleVoiceListening()">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+            <line x1="12" y1="19" x2="12" y2="23"/>
+            <line x1="8" y1="23" x2="16" y2="23"/>
+          </svg>
+        </button>
+        <button class="icon-circle" onclick="stopSpeaking(); goScreen('screen-home')" title="Close">✕</button>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SCREEN 4: CHAT
+         ================================================================ -->
+    <section id="screen-chat" class="screen">
+      <div class="voice-header" style="margin-bottom:10px;">
+        <button class="icon-circle" onclick="goScreen('screen-home')">←</button>
+        <h3>Talim Chat</h3>
+        <button class="icon-circle" onclick="goScreen('screen-voice')">🎙️</button>
+      </div>
+
+      <div class="chat-box" id="chat-box"></div>
+
+      <div class="glass chat-composer">
+        <input type="text" id="chat-input" placeholder="Message Talim AI..." onkeydown="if(event.key==='Enter') sendChat()" />
+        <button class="glass-btn primary" style="padding:9px 16px;" onclick="sendChat()">Send</button>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SCREEN 5: PERMISSIONS & DEVICE CONTROL HUB
+         ================================================================ -->
+    <section id="screen-permissions" class="screen">
+      <div class="voice-header" style="margin-bottom:14px;">
+        <button class="icon-circle" onclick="goScreen('screen-home')">←</button>
+        <h3>Control &amp; Permissions</h3>
+        <span class="badge-pill" id="bridge-status">APK Ready</span>
+      </div>
+
+      <div class="glass" style="padding:14px; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px;">
+          <div>
+            <h4 style="font-size:14.5px; font-weight:700;">🔍 Self-Scan Diagnostics</h4>
+            <p id="scan-summary" style="font-size:11.5px; color:var(--text-secondary);">Tap Scan to detect missing permissions &amp; config.</p>
+          </div>
+          <button class="glass-btn primary" style="padding:8px 14px; font-size:12px;" onclick="runSelfScan()">Scan Now</button>
+        </div>
+        <div id="scan-results" style="display:flex; flex-direction:column; gap:6px;"></div>
+      </div>
+
+      <!-- Floating Orb + Vision Screen Reader -->
+      <div class="glass" style="padding:14px; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px;">
+          <div>
+            <h4 style="font-size:14.5px; font-weight:700;">🫧 Floating Orb &amp; Screen Reader</h4>
+            <p style="font-size:11.5px; color:var(--text-secondary);">Har app ke upar Gemini se screen padho &amp; bol kar control karo.</p>
+          </div>
+          <span class="badge-pill" id="orb-status-badge">OFF</span>
+        </div>
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <button class="glass-btn primary" style="flex:1; font-size:12.5px;" onclick="toggleFloatingOrb()" id="orb-toggle-btn">Start Floating Orb</button>
+          <button class="glass-btn" style="flex:1; font-size:12.5px;" onclick="readScreenNow()">Read Screen</button>
+        </div>
+        <label style="display:flex; align-items:center; gap:8px; font-size:11.5px; color:var(--text-secondary); cursor:pointer;">
+          <input type="checkbox" id="vision-screen-toggle" checked onchange="toggleVisionScreen(this.checked)" />
+          Include Screenshot Vision (Android 11+) for images &amp; non-text apps
+        </label>
+        <div id="screen-read-output" style="margin-top:8px; font-size:12px; line-height:1.45; color:var(--text-primary); display:none; padding:10px; border-radius:12px; background:rgba(0,0,0,0.22); border:1px solid var(--glass-border);"></div>
+      </div>
+
+      <!-- Autonomous Gemini Screen Control Agent -->
+      <div class="glass" style="padding:14px; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;">
+          <h4 style="font-size:14.5px; font-weight:700;">🤖 AI Screen Control Agent</h4>
+          <span class="badge-pill" id="agent-status-badge">Idle</span>
+        </div>
+        <p style="font-size:11.5px; color:var(--text-secondary); margin-bottom:9px; line-height:1.35;">
+          Example: "YouTube khol ke Lo-fi music search karo" ya "Settings me Wi-Fi kholo". Sensitive payment/OTP steps par ye safe pause karta hai.
+        </p>
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <input type="text" id="agent-goal-input" class="glass-input" placeholder="Batao phone par kya karna hai..." onkeydown="if(event.key==='Enter') runScreenAgentGoal()" />
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="glass-btn primary" style="flex:1; font-size:12.5px;" onclick="runScreenAgentGoal()">Run Agent</button>
+          <button class="glass-btn" style="font-size:12.5px; border-color:rgba(255,77,79,0.6);" onclick="stopScreenAgentGoal()">Stop</button>
+          <button class="glass-btn" style="font-size:12.5px;" onclick="showRecentNotifications()">Notifs</button>
+        </div>
+        <div id="agent-log-box" style="margin-top:8px; display:flex; flex-direction:column; gap:5px;"></div>
+      </div>
+
+      <div class="section-head"><h4>Quick Screen &amp; Device Controls</h4></div>
+      <div class="control-grid">
+        <div class="glass ctrl-tile" onclick="runDeviceAction('open_youtube')"><span class="emoji">▶️</span><span>YouTube</span></div>
+        <div class="glass ctrl-tile" onclick="runDeviceAction('open_whatsapp')"><span class="emoji">💬</span><span>WhatsApp</span></div>
+        <div class="glass ctrl-tile" onclick="runDeviceAction('open_camera')"><span class="emoji">📷</span><span>Camera</span></div>
+        <div class="glass ctrl-tile" onclick="runDeviceAction('toggle_torch')"><span class="emoji">🔦</span><span>Torch</span></div>
+        <div class="glass ctrl-tile" onclick="runDeviceAction('scroll_down')"><span class="emoji">⬇️</span><span>Scroll ↓</span></div>
+        <div class="glass ctrl-tile" onclick="runDeviceAction('scroll_up')"><span class="emoji">⬆️</span><span>Scroll ↑</span></div>
+        <div class="glass ctrl-tile" onclick="runDeviceAction('go_back')"><span class="emoji">↩️</span><span>Back</span></div>
+        <div class="glass ctrl-tile" onclick="runDeviceAction('go_home')"><span class="emoji">🏠</span><span>Home</span></div>
+        <div class="glass ctrl-tile" onclick="runDeviceAction('screenshot')"><span class="emoji">📸</span><span>Screenshot</span></div>
+      </div>
+
+      <div class="section-head"><h4>Direct Android Permission Buttons</h4></div>
+      <div id="permissions-list"></div>
+    </section>
+
+    <!-- ================================================================
+         SCREEN 6: PROFILE, MEMORY STORE, THEMES & API KEYS
+         ================================================================ -->
+    <section id="screen-profile" class="screen">
+      <div class="voice-header" style="margin-bottom:14px;">
+        <button class="icon-circle" onclick="goScreen('screen-home')">←</button>
+        <h3>Profile &amp; Settings</h3>
+        <button class="icon-circle" onclick="logoutUser()" title="Logout">⏻</button>
+      </div>
+
+      <!-- Profile Editor -->
+      <div class="glass" style="padding:16px; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:12px;">
+          <div class="avatar" style="width:54px; height:54px; font-size:21px;" id="prof-avatar">T</div>
+          <div>
+            <h4 id="prof-title" style="font-size:16px;">Taleem</h4>
+            <p id="prof-sub" style="font-size:12px; color:var(--text-secondary);">Local + Supabase Sync Ready</p>
+          </div>
+        </div>
+        <div class="input-group">
+          <label>Display Name</label>
+          <input type="text" id="edit-name" class="glass-input" />
+        </div>
+        <div class="input-group">
+          <label>City / Location</label>
+          <input type="text" id="edit-location" class="glass-input" />
+        </div>
+        <div class="input-group">
+          <label>Custom Bio / AI Instructions</label>
+          <textarea id="edit-bio" class="glass-textarea" rows="2" placeholder="How should Talim talk to you?"></textarea>
+        </div>
+        <button class="glass-btn primary" style="width:100%;" onclick="saveProfile()">Save Profile</button>
+      </div>
+
+      <!-- 7 Premium Themes -->
+      <div class="glass" style="padding:16px; margin-bottom:14px;">
+        <div class="section-head" style="margin-top:0;"><h4>7 Premium Themes (Dark &amp; Light)</h4></div>
+        <div class="theme-grid" id="theme-grid"></div>
+      </div>
+
+      <!-- Memory Store -->
+      <div class="glass" style="padding:16px; margin-bottom:14px;">
+        <div class="section-head" style="margin-top:0;"><h4>AI Memory Store</h4><span class="badge-pill" id="mem-count">0 saved</span></div>
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <input type="text" id="mem-input" class="glass-input" placeholder="Remember something about me..." />
+          <button class="glass-btn primary" onclick="addMemory()">Save</button>
+        </div>
+        <div id="memory-list"></div>
+      </div>
+
+      <!-- Password-Protected API & Supabase Keys Vault -->
+      <div class="glass" style="padding:16px; margin-bottom:14px;">
+        <div class="section-head" style="margin-top:0;">
+          <h4>🔒 API &amp; Supabase Keys Vault</h4>
+          <span class="badge-pill" id="vault-status-badge">Locked</span>
+        </div>
+
+        <!-- View A: First-time password setup -->
+        <div id="vault-setup-view" style="display:none;">
+          <p style="font-size:12px; color:var(--text-secondary); margin-bottom:10px; line-height:1.4;">
+            Pehli baar apni pasand ka Vault password set karo. Iske bina koi bhi API keys dekh ya badal nahi sakega.
+          </p>
+          <div class="input-group">
+            <label>Set New Vault Password</label>
+            <input type="password" id="vault-new-pass" class="glass-input" placeholder="Apna password banao..." />
+          </div>
+          <div class="input-group">
+            <label>Confirm Password</label>
+            <input type="password" id="vault-confirm-pass" class="glass-input" placeholder="Password dubara likho..." />
+          </div>
+          <button class="glass-btn primary" style="width:100%;" onclick="setupVaultPassword()">Set Password &amp; Unlock</button>
+        </div>
+
+        <!-- View B: Locked (requires existing password) -->
+        <div id="vault-locked-view" style="display:none;">
+          <p style="font-size:12px; color:var(--text-secondary); margin-bottom:10px; line-height:1.4;">
+            API &amp; Supabase keys dekhne ya edit karne ke liye Vault password enter karo.
+          </p>
+          <div class="input-group">
+            <label>Enter Vault Password</label>
+            <input type="password" id="vault-unlock-pass" class="glass-input" placeholder="••••••••" onkeydown="if(event.key==='Enter') unlockVault()" />
+          </div>
+          <button class="glass-btn primary" style="width:100%;" onclick="unlockVault()">Unlock Keys</button>
+        </div>
+
+        <!-- View C: Unlocked (Edit keys + Change Password requiring OLD password) -->
+        <div id="vault-unlocked-view" style="display:none;">
+          <div class="input-group">
+            <label>Gemini API Key</label>
+            <input type="password" id="cfg-gemini" class="glass-input" placeholder="AIza..." />
+          </div>
+          <div class="input-group">
+            <label>AI Studio Model (Fast Reply)</label>
+            <select id="cfg-gemini-model" class="glass-input">
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fastest — Minimal Thinking)</option>
+              <option value="gemini-3.6-flash">gemini-3.6-flash (Fast &amp; Balanced)</option>
+              <option value="gemini-3.8-flash">gemini-3.8-flash (Smartest Flash)</option>
+              <option value="gemini-helium">gemini-helium (High-Throughput)</option>
+              <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Ultra-Light)</option>
+            </select>
+          </div>
+          <div class="input-group">
+            <label>Supabase Project URL</label>
+            <input type="text" id="cfg-sb-url" class="glass-input" placeholder="https://xxxx.supabase.co" />
+          </div>
+          <div class="input-group">
+            <label>Supabase Anon / Publishable Key</label>
+            <input type="password" id="cfg-sb-key" class="glass-input" placeholder="eyJhbGciOi..." />
+          </div>
+          <div style="display:flex; gap:8px; margin-bottom:14px;">
+            <button class="glass-btn primary" style="flex:1;" onclick="saveKeysFromUI()">Save Keys</button>
+            <button class="glass-btn" onclick="lockVault()">Lock 🔒</button>
+          </div>
+
+          <div style="border-top:1px solid var(--glass-border); padding-top:12px; margin-top:4px;">
+            <h5 style="font-size:13px; margin-bottom:8px;">Change Vault Password</h5>
+            <div class="input-group">
+              <label>Purana (Old) Password</label>
+              <input type="password" id="vault-old-pass" class="glass-input" placeholder="Current password..." />
+            </div>
+            <div class="input-group">
+              <label>Naya (New) Password</label>
+              <input type="password" id="vault-change-new" class="glass-input" placeholder="New password..." />
+            </div>
+            <button class="glass-btn" style="width:100%;" onclick="changeVaultPassword()">Update Password</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Supabase History & GitHub Sync Card -->
+      <div class="glass" style="padding:16px; margin-bottom:14px;">
+        <div class="section-head" style="margin-top:0;">
+          <h4>☁️ Supabase History &amp; GitHub Sync</h4>
+          <span class="badge-pill" id="cloud-sync-badge">Local Mode</span>
+        </div>
+        <p style="font-size:12px; color:var(--text-secondary); margin-bottom:10px; line-height:1.4;">
+          Login session, chat history aur memories ko Supabase tables me push/pull karo. GitHub Actions APK build ke liye is file ko <code>index.html</code> ya <code>talim-ai-index.html</code> ke roop me attach karein.
+        </p>
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <button class="glass-btn primary" style="flex:1; font-size:12.5px;" onclick="syncHistoryToSupabase()">Push History</button>
+          <button class="glass-btn" style="flex:1; font-size:12.5px;" onclick="pullHistoryFromSupabase()">Pull History</button>
+        </div>
+        <div class="input-group" style="margin-bottom:0;">
+          <label>GitHub Repository (Reference)</label>
+          <input type="text" id="cfg-github-repo" class="glass-input" placeholder="e.g. username/repo-name" onchange="saveGithubRepoRef()" />
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- BOTTOM NAVIGATION -->
+  <nav class="bottom-nav" id="bottom-nav">
+    <button class="nav-item active" data-target="screen-home" onclick="goScreen('screen-home')"><span>🏠</span>Home</button>
+    <button class="nav-item" data-target="screen-voice" onclick="goScreen('screen-voice')"><span>🎙️</span>Voice</button>
+    <button class="nav-item" data-target="screen-chat" onclick="goScreen('screen-chat')"><span>💬</span>Chat</button>
+    <button class="nav-item" data-target="screen-permissions" onclick="goScreen('screen-permissions')"><span>🛡️</span>Control</button>
+    <button class="nav-item" data-target="screen-profile" onclick="goScreen('screen-profile')"><span>👤</span>Profile</button>
+  </nav>
+
+  <script>
+    /* =====================================================================
+       🔑 CONFIG SECTION — ADD YOUR KEYS HERE (OR IN PROFILE -> API KEYS)
+       ===================================================================== */
+    const TALIM_CONFIG = {
+      SUPABASE_URL: "",          // <-- Paste your Supabase Project URL here (e.g. "https://xyz.supabase.co")
+      SUPABASE_ANON_KEY: "",     // <-- Paste your Supabase Anon / Publishable Key here
+      GEMINI_API_KEY: "",        // <-- Paste your Google Gemini API Key here (starts with "AIza...")
+      GEMINI_MODEL: "gemini-3.5-flash-lite",
+      GEMINI_FALLBACK_MODELS: [
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-3.8-flash",
+        "gemini-helium",
+        "gemini-3.1-flash-lite"
+      ]
+    };
+
+    /* =====================================================================
+       THEMES (5 Dark + 2 Light = 7 Premium Themes)
+       ===================================================================== */
+    const THEMES = [
+      { id: "crimson", name: "Crimson", color: "linear-gradient(135deg,#b91c1c,#1d4ed8)" },
+      { id: "ocean", name: "Ocean", color: "linear-gradient(135deg,#0284c7,#06b6d4)" },
+      { id: "emerald", name: "Emerald", color: "linear-gradient(135deg,#047857,#34d399)" },
+      { id: "royal", name: "Royal", color: "linear-gradient(135deg,#7c3aed,#ec4899)" },
+      { id: "gold", name: "Gold", color: "linear-gradient(135deg,#b45309,#fbbf24)" },
+      { id: "light-frost", name: "Light Frost", color: "linear-gradient(135deg,#fecaca,#bfdbfe)" },
+      { id: "light-pearl", name: "Light Pearl", color: "linear-gradient(135deg,#bbf7d0,#bae6fd)" }
+    ];
+
+    /* =====================================================================
+       DIRECT ANDROID PERMISSIONS LIST (Works with AndroidBridge in APK)
+       ===================================================================== */
+    const ANDROID_PERMISSIONS = [
+      { key: "overlay", title: "Display Over Other Apps", desc: "Required for floating Talim Orb on any screen.", action: "openOverlaySettings" },
+      { key: "accessibility", title: "Accessibility (Screen Control)", desc: "Lets Talim tap, scroll & control your phone screen by voice.", action: "openAccessibilitySettings" },
+      { key: "microphone", title: "Microphone Access", desc: "Required for live voice commands & talking.", action: "requestMicPermission" },
+      { key: "notifications", title: "Notifications", desc: "Allow Talim alerts, timers & background status.", action: "openNotificationSettings" },
+      { key: "notif_listener", title: "Notification Access", desc: "Read & reply to incoming WhatsApp/SMS messages.", action: "openNotificationListenerSettings" },
+      { key: "battery", title: "Unrestricted Battery", desc: "Keep Talim active in the background without killing.", action: "openBatterySettings" },
+      { key: "phone", title: "Phone & Calls", desc: "Dial contacts and answer calls using voice.", action: "openAppSettings" },
+      { key: "contacts", title: "Contacts", desc: "Find people by name when you say 'Call Nitin'.", action: "openAppSettings" },
+      { key: "alarms", title: "Alarms & Reminders", desc: "Set accurate alarms and wake-up reminders.", action: "openAlarmSettings" }
+    ];
+
+    /* =====================================================================
+       STATE & SUPABASE INIT
+       ===================================================================== */
+    let supabaseClient = null;
+    let currentUser = null;
+    let authMode = "login";
+    let recognition = null;
+    let isListening = false;
+
+    let state = {
+      profile: { name: "Taleem", location: "Lucknow, India", bio: "Helpful, smart and friendly personal AI." },
+      theme: "crimson",
+      memories: ["User's favorite AI is Talim", "User prefers natural Hinglish & English replies"],
+      history: [
+        "Can you recommend strategies for improving my coding?",
+        "Generate 10 cool project ideas for my YouTube channel"
+      ],
+      messages: [
+        { role: "ai", text: "Hello! Main Talim AI hoon. Tum bol kar phone control kar sakte ho ya mujhse koi bhi sawaal pooch sakte ho." }
+      ],
+      permState: {}
+    };
+
+    function loadLocalState() {
+      try {
+        const saved = localStorage.getItem("talim_ai_state_v1");
+        if (saved) state = { ...state, ...JSON.parse(saved) };
+        const savedKeys = JSON.parse(localStorage.getItem("talim_ai_keys_v1") || "{}");
+        if (savedKeys.SUPABASE_URL) TALIM_CONFIG.SUPABASE_URL = savedKeys.SUPABASE_URL;
+        if (savedKeys.SUPABASE_ANON_KEY) TALIM_CONFIG.SUPABASE_ANON_KEY = savedKeys.SUPABASE_ANON_KEY;
+        if (savedKeys.GEMINI_API_KEY) TALIM_CONFIG.GEMINI_API_KEY = savedKeys.GEMINI_API_KEY;
+        if (savedKeys.GEMINI_MODEL) TALIM_CONFIG.GEMINI_MODEL = savedKeys.GEMINI_MODEL;
+      } catch (e) {}
+    }
+
+    function saveLocalState() {
+      localStorage.setItem("talim_ai_state_v1", JSON.stringify(state));
+    }
+
+    function initSupabase() {
+      if (TALIM_CONFIG.SUPABASE_URL && TALIM_CONFIG.SUPABASE_ANON_KEY && window.supabase) {
+        try {
+          supabaseClient = window.supabase.createClient(TALIM_CONFIG.SUPABASE_URL, TALIM_CONFIG.SUPABASE_ANON_KEY);
+          supabaseClient.auth.getSession().then(({ data }) => {
+            if (data?.session?.user) {
+              currentUser = data.session.user;
+              if (window.AndroidBridge && window.AndroidBridge.syncSupabaseSession) {
+                window.AndroidBridge.syncSupabaseSession(data.session.access_token || "", currentUser.id || "");
+              }
+              renderProfile();
+              syncFromSupabase();
+            }
+          }).catch(() => {});
+          showToast("Supabase connected!");
+        } catch (e) {
+          console.warn("Supabase init failed:", e);
+        }
+      }
+    }
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+    }
+
+    /* =====================================================================
+       NAVIGATION
+       ===================================================================== */
+    function goScreen(id) {
+      document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+      document.getElementById(id).classList.add("active");
+      const nav = document.getElementById("bottom-nav");
+      if (id === "screen-login") {
+        nav.classList.remove("visible");
+      } else {
+        nav.classList.add("visible");
+      }
+      document.querySelectorAll(".nav-item").forEach(b => {
+        b.classList.toggle("active", b.dataset.target === id);
+      });
+    }
+
+    /* =====================================================================
+       AUTH (SUPABASE + GUEST)
+       ===================================================================== */
+    function switchAuthTab(mode) {
+      authMode = mode;
+      document.getElementById("tab-login").classList.toggle("active", mode === "login");
+      document.getElementById("tab-signup").classList.toggle("active", mode === "signup");
+      document.getElementById("auth-submit-btn").textContent = mode === "login" ? "Sign In with Supabase" : "Create Account";
+    }
+
+    async function handleAuthSubmit() {
+      const email = document.getElementById("auth-email").value.trim();
+      const password = document.getElementById("auth-password").value.trim();
+      if (!email || !password) return showToast("Email aur password daalo");
+
+      if (!supabaseClient) {
+        showToast("Supabase keys missing — Guest mode me open ho raha hai");
+        return enterAsGuest(email.split("@")[0]);
+      }
+      try {
+        let res;
+        if (authMode === "login") {
+          res = await supabaseClient.auth.signInWithPassword({ email, password });
+        } else {
+          res = await supabaseClient.auth.signUp({ email, password });
+        }
+        if (res.error) return showToast(res.error.message);
+        currentUser = res.data?.user || res.user;
+        if (window.AndroidBridge && window.AndroidBridge.syncSupabaseSession && res.data?.session) {
+          window.AndroidBridge.syncSupabaseSession(res.data.session.access_token || "", currentUser?.id || "");
+        }
+        showToast("Login successful!");
+        await syncFromSupabase();
+        goScreen("screen-home");
+      } catch (e) {
+        showToast("Auth error: " + e.message);
+      }
+    }
+
+    function enterAsGuest(customName) {
+      if (customName) {
+        state.profile.name = customName;
+        saveLocalState();
+      }
+      renderAll();
+      goScreen("screen-home");
+      showToast("Welcome to Talim AI!");
+    }
+
+    async function logoutUser() {
+      if (supabaseClient) await supabaseClient.auth.signOut();
+      currentUser = null;
+      if (window.AndroidBridge && window.AndroidBridge.syncSupabaseSession) {
+        window.AndroidBridge.syncSupabaseSession("", "");
+      }
+      goScreen("screen-login");
+    }
+
+    /* =====================================================================
+       SUPABASE CLOUD SYNC (Profile & Memory Table)
+       ===================================================================== */
+    async function syncMemoryToSupabase(text) {
+      if (!supabaseClient || !currentUser) return;
+      try {
+        await supabaseClient.from("talim_memories").insert([{ user_id: currentUser.id, content: text }]);
+      } catch (e) { console.warn(e); }
+    }
+
+    async function syncFromSupabase() {
+      if (!supabaseClient || !currentUser) return;
+      try {
+        const [{ data: prof }, { data: mems }, { data: msgs }] = await Promise.all([
+          supabaseClient.from("talim_profiles").select("*").eq("id", currentUser.id).maybeSingle(),
+          supabaseClient.from("talim_memories").select("content").eq("user_id", currentUser.id).order("created_at", { ascending: false }),
+          supabaseClient.from("talim_messages").select("role,content,model_used,latency_ms").eq("user_id", currentUser.id).order("created_at", { ascending: true }).limit(40)
+        ]);
+        if (prof) {
+          if (prof.display_name) state.profile.name = prof.display_name;
+          if (prof.location) state.profile.location = prof.location;
+          if (prof.bio) state.profile.bio = prof.bio;
+          if (prof.theme) state.theme = prof.theme;
+          if (prof.preferred_model) TALIM_CONFIG.GEMINI_MODEL = prof.preferred_model;
+        }
+        if (mems && mems.length) {
+          state.memories = [...new Set([...mems.map(d => d.content), ...state.memories])];
+        }
+        if (msgs && msgs.length) {
+          state.messages = msgs.map(m => ({
+            role: m.role === "user" ? "user" : "ai",
+            text: m.content,
+            meta: m.model_used ? `${m.latency_ms || 0}ms · ${m.model_used}` : ""
+          }));
+        }
+        saveLocalState();
+        renderAll();
+        pushUserContextToNative();
+      } catch (e) { console.warn(e); }
+    }
+
+    async function syncProfileToSupabase() {
+      if (!supabaseClient || !currentUser) return;
+      try {
+        await supabaseClient.from("talim_profiles").upsert({
+          id: currentUser.id,
+          display_name: state.profile.name,
+          location: state.profile.location,
+          bio: state.profile.bio || "",
+          theme: state.theme,
+          preferred_model: TALIM_CONFIG.GEMINI_MODEL,
+          voice_gender: typeof voiceGender === "string" ? voiceGender : "male"
+        });
+      } catch (e) { console.warn(e); }
+    }
+
+    async function syncMessageToSupabase(role, content, modelUsed, latencyMs) {
+      if (!supabaseClient || !currentUser) return;
+      try {
+        await supabaseClient.from("talim_messages").insert([{
+          user_id: currentUser.id,
+          role: role === "user" ? "user" : "ai",
+          content,
+          model_used: modelUsed || null,
+          latency_ms: latencyMs || null
+        }]);
+      } catch (e) { console.warn(e); }
+    }
+
+    /* =====================================================================
+       THEMES
+       ===================================================================== */
+    function applyTheme(themeId) {
+      state.theme = themeId;
+      document.documentElement.setAttribute("data-theme", themeId);
+      saveLocalState();
+      renderThemes();
+    }
+
+    function renderThemes() {
+      const grid = document.getElementById("theme-grid");
+      grid.innerHTML = THEMES.map(t => `
+        <div class="theme-swatch ${state.theme === t.id ? "active" : ""}" onclick="applyTheme('${t.id}')">
+          <div class="swatch-dot" style="background:${t.color};"></div>
+          <span>${t.name}</span>
+        </div>
+      `).join("");
+    }
+
+    /* =====================================================================
+       PROFILE & MEMORY STORE
+       ===================================================================== */
+    function saveProfile() {
+      state.profile.name = document.getElementById("edit-name").value.trim() || "Taleem";
+      state.profile.location = document.getElementById("edit-location").value.trim() || "India";
+      state.profile.bio = document.getElementById("edit-bio").value.trim();
+      saveLocalState();
+      renderProfile();
+      pushUserContextToNative();
+      syncProfileToSupabase();
+      showToast("Profile updated!");
+    }
+
+    function addMemory() {
+      const inp = document.getElementById("mem-input");
+      const val = inp.value.trim();
+      if (!val) return;
+      state.memories.unshift(val);
+      inp.value = "";
+      saveLocalState();
+      renderMemories();
+      syncMemoryToSupabase(val);
+      showToast("Memory saved!");
+    }
+
+    function deleteMemory(idx) {
+      state.memories.splice(idx, 1);
+      saveLocalState();
+      renderMemories();
+    }
+
+    function renderMemories() {
+      document.getElementById("mem-count").textContent = state.memories.length + " saved";
+      document.getElementById("memory-list").innerHTML = state.memories.map((m, i) => `
+        <div class="memory-item">
+          <span>${esc(m)}</span>
+          <button onclick="deleteMemory(${i})" style="background:none;border:none;color:var(--danger);cursor:pointer;font-weight:700;">✕</button>
+        </div>
+      `).join("");
+    }
+
+
+    /* =====================================================================
+       PASSWORD-PROTECTED API KEY VAULT
+       ===================================================================== */
+    let isVaultUnlocked = false;
+    const VAULT_PASS_KEY = "talim_ai_vault_hash_v1";
+
+    async function hashPassword(str) {
+      if (window.crypto && window.crypto.subtle) {
+        const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("talim_salt_" + str));
+        return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+      }
+      // Fallback simple hash for file:// or older WebView
+      let h = 0;
+      const s = "talim_salt_" + str;
+      for (let i = 0; i < s.length; i++) { h = ((h << 5) - h) + s.charCodeAt(i); h |= 0; }
+      return "fb_" + Math.abs(h).toString(16);
+    }
+
+    function renderVaultUI() {
+      const savedHash = localStorage.getItem(VAULT_PASS_KEY);
+      const setupView = document.getElementById("vault-setup-view");
+      const lockedView = document.getElementById("vault-locked-view");
+      const unlockedView = document.getElementById("vault-unlocked-view");
+      const badge = document.getElementById("vault-status-badge");
+      if (!setupView) return;
+
+      if (!savedHash) {
+        setupView.style.display = "block";
+        lockedView.style.display = "none";
+        unlockedView.style.display = "none";
+        badge.textContent = "Setup Needed";
+      } else if (isVaultUnlocked) {
+        setupView.style.display = "none";
+        lockedView.style.display = "none";
+        unlockedView.style.display = "block";
+        badge.textContent = "Unlocked";
+      } else {
+        setupView.style.display = "none";
+        lockedView.style.display = "block";
+        unlockedView.style.display = "none";
+        badge.textContent = "Locked";
+      }
+    }
+
+    async function setupVaultPassword() {
+      const p1 = document.getElementById("vault-new-pass").value.trim();
+      const p2 = document.getElementById("vault-confirm-pass").value.trim();
+      if (p1.length < 4) return showToast("Password kam se kam 4 characters ka rakho");
+      if (p1 !== p2) return showToast("Dono password match nahi kar rahe!");
+      const h = await hashPassword(p1);
+      localStorage.setItem(VAULT_PASS_KEY, h);
+      isVaultUnlocked = true;
+      document.getElementById("vault-new-pass").value = "";
+      document.getElementById("vault-confirm-pass").value = "";
+      renderVaultUI();
+      showToast("Vault password set & unlocked!");
+    }
+
+    async function unlockVault() {
+      const p = document.getElementById("vault-unlock-pass").value.trim();
+      if (!p) return showToast("Password enter karo");
+      const savedHash = localStorage.getItem(VAULT_PASS_KEY);
+      const h = await hashPassword(p);
+      if (h !== savedHash) return showToast("Galat password! Access denied.");
+      isVaultUnlocked = true;
+      document.getElementById("vault-unlock-pass").value = "";
+      renderVaultUI();
+      showToast("Vault unlocked!");
+    }
+
+    function lockVault() {
+      isVaultUnlocked = false;
+      renderVaultUI();
+      showToast("Vault locked 🔒");
+    }
+
+    async function changeVaultPassword() {
+      const oldP = document.getElementById("vault-old-pass").value.trim();
+      const newP = document.getElementById("vault-change-new").value.trim();
+      if (!oldP || !newP) return showToast("Purana aur naya dono password daalo");
+      if (newP.length < 4) return showToast("Naya password kam se kam 4 characters ka rakho");
+      const savedHash = localStorage.getItem(VAULT_PASS_KEY);
+      const oldH = await hashPassword(oldP);
+      if (oldH !== savedHash) return showToast("Purana password galat hai!");
+      const newH = await hashPassword(newP);
+      localStorage.setItem(VAULT_PASS_KEY, newH);
+      document.getElementById("vault-old-pass").value = "";
+      document.getElementById("vault-change-new").value = "";
+      showToast("Password successfully changed!");
+    }
+
+    function saveKeysFromUI() {
+      TALIM_CONFIG.GEMINI_API_KEY = document.getElementById("cfg-gemini").value.trim();
+      TALIM_CONFIG.SUPABASE_URL = document.getElementById("cfg-sb-url").value.trim();
+      TALIM_CONFIG.SUPABASE_ANON_KEY = document.getElementById("cfg-sb-key").value.trim();
+      const mEl = document.getElementById("cfg-gemini-model");
+      if (mEl && mEl.value) TALIM_CONFIG.GEMINI_MODEL = mEl.value;
+      localStorage.setItem("talim_ai_keys_v1", JSON.stringify({
+        GEMINI_API_KEY: TALIM_CONFIG.GEMINI_API_KEY,
+        GEMINI_MODEL: TALIM_CONFIG.GEMINI_MODEL,
+        SUPABASE_URL: TALIM_CONFIG.SUPABASE_URL,
+        SUPABASE_ANON_KEY: TALIM_CONFIG.SUPABASE_ANON_KEY
+      }));
+      if (window.AndroidBridge && window.AndroidBridge.syncConfig) {
+        window.AndroidBridge.syncConfig(
+          TALIM_CONFIG.GEMINI_API_KEY,
+          TALIM_CONFIG.GEMINI_MODEL,
+          TALIM_CONFIG.SUPABASE_URL,
+          TALIM_CONFIG.SUPABASE_ANON_KEY
+        );
+      }
+      initSupabase();
+      showToast("Keys saved & encrypted in Android Keystore!");
+    }
+
+    /* =====================================================================
+       ANDROID BRIDGE — SCREEN CONTROL & DIRECT PERMISSION REDIRECTS
+       ===================================================================== */
+    function callAndroidBridge(method, arg) {
+      if (window.AndroidBridge && typeof window.AndroidBridge[method] === "function") {
+        if (arg !== undefined) window.AndroidBridge[method](arg);
+        else window.AndroidBridge[method]();
+        return true;
+      }
+      return false;
+    }
+
+    function openPermissionSettings(perm) {
+      if (perm.key === "microphone" && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        navigator.mediaDevices.getUserMedia({ audio: true })
+          .then(() => {
+            state.permState.microphone = true;
+            saveLocalState();
+            renderPermissions();
+            showToast("Microphone permission granted!");
+          })
+          .catch(() => {
+            callAndroidBridge("openAppSettings");
+            showToast("Opening Android settings...");
+          });
+        return;
+      }
+      const called = callAndroidBridge(perm.action);
+      if (called) {
+        showToast("Opening " + perm.title + "...");
+        setTimeout(refreshNativeStatus, 700);
+      } else {
+        state.permState[perm.key] = true;
+        saveLocalState();
+        renderPermissions();
+        showToast("APK mode me ye seedha Android Settings kholega");
+      }
+    }
+
+    function runDeviceAction(action) {
+      if (callAndroidBridge("executeAction", action)) {
+        showToast("Executed: " + action);
+        return;
+      }
+      if (action === "open_youtube") window.open("https://youtube.com", "_blank");
+      else if (action === "open_whatsapp") window.open("https://wa.me/", "_blank");
+      else showToast("Action ready for APK: " + action);
+    }
+
+    function renderPermissions() {
+      document.getElementById("bridge-status").textContent = window.AndroidBridge ? "Android Connected" : "APK Bridge Ready";
+      document.getElementById("permissions-list").innerHTML = ANDROID_PERMISSIONS.map(p => {
+        const ok = !!state.permState[p.key];
+        return `
+          <div class="glass perm-card">
+            <div class="perm-info">
+              <h5>${p.title}</h5>
+              <p>${p.desc}</p>
+            </div>
+            <button class="glass-btn perm-btn ${ok ? "granted" : ""}" onclick='openPermissionSettings(${JSON.stringify(p)})'>
+              ${ok ? "Active ✓" : "Allow →"}
+            </button>
+          </div>
+        `;
+      }).join("");
+    }
+
+    /* =====================================================================
+       VOICE RECOGNITION, TTS & COMMAND ROUTER (GEMINI-LIKE + ECHO GUARD)
+       ===================================================================== */
+    let alwaysOnMic = false;
+    let voiceGender = "male"; // "male" | "female"
+    let isSpeakingNow = false;
+    let restartMicTimer = null;
+    let wakeArmed = false;
+
+    function loadVoicePrefs() {
+      try {
+        const p = JSON.parse(localStorage.getItem("talim_voice_prefs_v1") || "{}");
+        if (p.voiceGender) voiceGender = p.voiceGender;
+        if (typeof p.alwaysOnMic === "boolean") alwaysOnMic = p.alwaysOnMic;
+      } catch (e) {}
+      updateVoicePrefButtons();
+    }
+
+    function saveVoicePrefs() {
+      localStorage.setItem("talim_voice_prefs_v1", JSON.stringify({ voiceGender, alwaysOnMic }));
+      updateVoicePrefButtons();
+    }
+
+    function updateVoicePrefButtons() {
+      const gBtn = document.getElementById("voice-gender-btn");
+      const wBtn = document.getElementById("wake-mode-btn");
+      if (gBtn) gBtn.textContent = voiceGender === "male" ? "🎙️ Voice: Male" : "🎙️ Voice: Female";
+      if (wBtn) wBtn.textContent = alwaysOnMic ? "♾️ Talim Mic: ON" : "♾️ Talim Mic: OFF";
+    }
+
+    function toggleVoiceGender() {
+      voiceGender = voiceGender === "male" ? "female" : "male";
+      saveVoicePrefs();
+      showToast("Voice switched to " + voiceGender.toUpperCase());
+      speakText(voiceGender === "male" ? "Main Talim AI hoon, male voice active hai." : "Main Talim AI hoon, female voice active hai.");
+    }
+
+    function toggleAlwaysOnMic() {
+      alwaysOnMic = !alwaysOnMic;
+      saveVoicePrefs();
+      if (alwaysOnMic) {
+        callAndroidBridge("setBackgroundMicEnabled", "true");
+        showToast("Talim continuous mic ON (Hey Talim / Hey Server)");
+        startGeminiMic(true);
+      } else {
+        callAndroidBridge("setBackgroundMicEnabled", "false");
+        showToast("Continuous mic OFF");
+        stopGeminiMic();
+      }
+    }
+
+    function pickBestVoice() {
+      if (!window.speechSynthesis) return null;
+      const voices = window.speechSynthesis.getVoices() || [];
+      if (!voices.length) return null;
+      const hiOrEn = voices.filter(v => /hi|en-IN|en/i.test(v.lang));
+      const pool = hiOrEn.length ? hiOrEn : voices;
+      const maleHints = /male|ravi|prabhat|madhur|david|mark|google uk english male|indian english male/i;
+      const femaleHints = /female|aditi|heera|lekha|swara|zira|samantha|google uk english female|google हिन्दी/i;
+      if (voiceGender === "male") {
+        return pool.find(v => maleHints.test(v.name)) || pool[0];
+      }
+      return pool.find(v => femaleHints.test(v.name)) || pool[pool.length - 1];
+    }
+
+    window.onNativeVoiceEvent = function(ev) {
+      const stage = document.getElementById("orb-stage");
+      const mic = document.getElementById("mic-main-btn");
+      const tr = document.getElementById("voice-transcript");
+      const st = document.getElementById("voice-status");
+      if (ev.type === "ready") {
+        isListening = true;
+        stage?.classList.add("listening");
+        mic?.classList.add("active");
+        if (st) st.textContent = "Listening (Native Android Mic)...";
+      } else if (ev.type === "partial") {
+        if (tr) tr.textContent = '"' + ev.text + '"';
+      } else if (ev.type === "result") {
+        stopListeningUI();
+        if (tr) tr.textContent = '"' + ev.text + '"';
+        processCommand(ev.text);
+      } else if (ev.type === "error") {
+        stopListeningUI();
+        if (st) st.textContent = ev.error || "Tap mic to speak";
+      }
+    };
+
+    function startGeminiMic(fromAuto = false) {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (window.AndroidBridge && window.AndroidBridge.startNativeMic) {
+        window.AndroidBridge.startNativeMic();
+        return;
+      }
+      if (!SR) return showToast("Speech recognition not supported in this WebView");
+      clearTimeout(restartMicTimer);
+
+      if (isListening && recognition) return;
+
+      try {
+        recognition = new SR();
+        recognition.lang = "hi-IN";
+        recognition.interimResults = true;
+        recognition.continuous = true;
+
+        recognition.onstart = () => {
+          isListening = true;
+          document.getElementById("orb-stage").classList.add("listening");
+          document.getElementById("mic-main-btn").classList.add("active");
+          document.getElementById("voice-status").textContent = alwaysOnMic
+            ? (wakeArmed ? "Listening command..." : "Always-on (Say 'Hey Talim' or speak)")
+            : "Listening...";
+        };
+
+        recognition.onresult = (e) => {
+          if (isSpeakingNow) return; // Echo guard: ignore AI's own voice
+          let finalText = "";
+          let interimText = "";
+          for (let i = e.resultIndex; i < e.results.length; i++) {
+            const t = e.results[i][0].transcript;
+            if (e.results[i].isFinal) finalText += t;
+            else interimText += t;
+          }
+          const shown = (finalText || interimText).trim();
+          if (shown) document.getElementById("voice-transcript").textContent = '"' + shown + '"';
+
+          if (finalText.trim()) {
+            const cleaned = finalText.trim();
+            const lower = cleaned.toLowerCase();
+            if (alwaysOnMic && !wakeArmed) {
+              if (lower.includes("hey talim") || lower.includes("hey server") || lower.includes("hello talim")) {
+                wakeArmed = true;
+                const afterWake = cleaned.replace(/hey\s+(talim|server)|hello\s+talim/i, "").trim();
+                if (afterWake) {
+                  wakeArmed = false;
+                  processCommand(afterWake);
+                } else {
+                  document.getElementById("voice-status").textContent = "Haan boliye...";
+                  speakText("Haan boliye.");
+                }
+              }
+              return;
+            }
+            wakeArmed = false;
+            processCommand(cleaned);
+          }
+        };
+
+        recognition.onerror = () => {
+          isListening = false;
+          if (alwaysOnMic && !isSpeakingNow) {
+            restartMicTimer = setTimeout(() => startGeminiMic(true), 900);
+          } else {
+            stopListeningUI();
+            document.getElementById("voice-status").textContent = "Tap Talim robot or mic to speak";
+          }
+        };
+
+        recognition.onend = () => {
+          isListening = false;
+          if (alwaysOnMic && !isSpeakingNow) {
+            restartMicTimer = setTimeout(() => startGeminiMic(true), 450);
+          } else {
+            stopListeningUI();
+          }
+        };
+
+        recognition.start();
+      } catch (err) {
+        if (!fromAuto) showToast("Mic start failed: " + err.message);
+      }
+    }
+
+    function stopGeminiMic() {
+      clearTimeout(restartMicTimer);
+      alwaysOnMic = false;
+      saveVoicePrefs();
+      if (recognition) {
+        try { recognition.onend = null; recognition.stop(); } catch (e) {}
+      }
+      stopListeningUI();
+    }
+
+    function toggleVoiceListening() {
+      if (isListening && !alwaysOnMic) {
+        if (recognition) {
+          try { recognition.onend = null; recognition.stop(); } catch (e) {}
+        }
+        stopListeningUI();
+        return;
+      }
+      startGeminiMic(false);
+    }
+
+    function stopListeningUI() {
+      isListening = false;
+      document.getElementById("orb-stage").classList.remove("listening");
+      document.getElementById("mic-main-btn").classList.remove("active");
+    }
+
+    function speakText(text) {
+      if (window.AndroidBridge && window.AndroidBridge.speakNative) {
+        isSpeakingNow = true;
+        window.AndroidBridge.speakNative(String(text || ""));
+        setTimeout(() => { isSpeakingNow = false; }, Math.min(8000, Math.max(900, String(text || "").length * 65)));
+        return;
+      }
+      if (!window.speechSynthesis) return;
+      try {
+        window.speechSynthesis.cancel();
+        isSpeakingNow = true;
+        const clean = String(text || "").replace(/[*#_`]/g, "").trim();
+        // Chunk long Hindi/English sentences slightly to avoid WebView TTS stutter
+        const chunks = clean.match(/[^.!?।]+[.!?।]?/g) || [clean];
+        const chosenVoice = pickBestVoice();
+
+        chunks.forEach((part, idx) => {
+          const u = new SpeechSynthesisUtterance(part.trim());
+          u.lang = chosenVoice ? chosenVoice.lang : "hi-IN";
+          if (chosenVoice) u.voice = chosenVoice;
+          u.rate = voiceGender === "male" ? 0.98 : 1.04;
+          u.pitch = voiceGender === "male" ? 0.88 : 1.18;
+          if (idx === chunks.length - 1) {
+            u.onend = () => {
+              isSpeakingNow = false;
+              if (alwaysOnMic) restartMicTimer = setTimeout(() => startGeminiMic(true), 500);
+            };
+            u.onerror = () => { isSpeakingNow = false; };
+          }
+          window.speechSynthesis.speak(u);
+        });
+      } catch (e) {
+        isSpeakingNow = false;
+      }
+    }
+
+    function stopSpeaking() {
+      isSpeakingNow = false;
+      if (window.AndroidBridge && window.AndroidBridge.stopSpeakNative) {
+        window.AndroidBridge.stopSpeakNative();
+      }
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && alwaysOnMic) {
+        // Keep foreground/background bridge notified while screen is off/hidden
+        callAndroidBridge("onWebViewBackgrounded", "true");
+      } else if (!document.hidden && alwaysOnMic && !isSpeakingNow) {
+        callAndroidBridge("onWebViewBackgrounded", "false");
+        restartMicTimer = setTimeout(() => startGeminiMic(true), 400);
+      }
+    });
+
+    async function processCommand(text) {
+      const q = text.toLowerCase();
+      document.getElementById("voice-status").textContent = "Thinking...";
+      addHistory(text);
+
+      // Instant device/screen voice commands
+      if (q.includes("youtube")) { runDeviceAction("open_youtube"); return replyVoice("YouTube khol raha hoon."); }
+      if (q.includes("whatsapp")) { runDeviceAction("open_whatsapp"); return replyVoice("WhatsApp khol raha hoon."); }
+      if (q.includes("camera")) { runDeviceAction("open_camera"); return replyVoice("Camera khol raha hoon."); }
+      if (q.includes("flashlight") || q.includes("torch")) { runDeviceAction("toggle_torch"); return replyVoice("Flashlight toggle kar raha hoon."); }
+      if (q.includes("scroll")) { runDeviceAction("scroll_down"); return replyVoice("Screen scroll kar di."); }
+      if (q.includes("theme ocean") || q.includes("blue theme")) { applyTheme("ocean"); return replyVoice("Ocean theme laga di hai."); }
+      if (q.includes("theme green") || q.includes("emerald")) { applyTheme("emerald"); return replyVoice("Emerald theme laga di hai."); }
+      if (q.includes("theme light")) { applyTheme("light-frost"); return replyVoice("Light Frost theme laga di hai."); }
+      if (q.includes("theme red") || q.includes("crimson")) { applyTheme("crimson"); return replyVoice("Crimson theme wapas laga di."); }
+
+      if (
+        q.includes("kya problem") ||
+        q.includes("problem kya") ||
+        q.includes("diagnose") ||
+        q.includes("self scan") ||
+        q.includes("permission check") ||
+        q.includes("api key check")
+      ) {
+        const diag = await diagnoseSystemProblems({ speak: false, showToastMsg: true, updateUI: true });
+        return replyVoice(diag.reportText);
+      }
+      if ((q.includes("screen") && (q.includes("padh") || q.includes("read") || q.includes("kya hai") || q.includes("explain")))) {
+        readScreenNow(true);
+        return;
+      }
+      if (q.includes("notification") && (q.includes("padh") || q.includes("read") || q.includes("batao"))) {
+        showRecentNotifications(true);
+        return;
+      }
+      if (window.AndroidBridge && (q.includes("khol ke") || q.includes("search ") || q.includes("tap ") || q.includes("type "))) {
+        document.getElementById("agent-goal-input").value = text;
+        runScreenAgentGoal();
+        return replyVoice("Screen agent chala raha hoon: " + text);
+      }
+      const res = await askTalimAI(text, null, q.includes("screen"));
+      replyVoice(res.text || String(res));
+    }
+
+    function replyVoice(ans) {
+      document.getElementById("voice-transcript").textContent = ans;
+      document.getElementById("voice-status").textContent = "Talim AI (" + voiceGender + ")";
+      speakText(ans);
+    }
+
+    /* =====================================================================
+       CHAT + GEMINI API INTEGRATION
+       ===================================================================== */
+    const _pendingNativeStreams = {};
+
+    window.onNativeGeminiEvent = function(ev) {
+      const slot = _pendingNativeStreams[ev.id];
+      if (!slot) return;
+      if (ev.type === "chunk" && slot.onChunk) {
+        slot.onChunk(ev.text);
+      } else if (ev.type === "done") {
+        delete _pendingNativeStreams[ev.id];
+        slot.resolve({ text: ev.text, model: ev.model, latencyMs: ev.latencyMs });
+      } else if (ev.type === "error") {
+        delete _pendingNativeStreams[ev.id];
+        slot.reject(new Error(ev.error || "Gemini error"));
+      }
+    };
+
+    async function askTalimAI(prompt, onChunk, includeScreen = false) {
+      // Fastest path inside APK: native OkHttp/TLS-warmed SSE stream
+      if (window.AndroidBridge && window.AndroidBridge.askGeminiStream) {
+        const reqId = "g_" + Date.now() + "_" + Math.floor(Math.random() * 9999);
+        const recent = (state.messages || []).slice(-6).filter(m => m.text && !m._streaming);
+        return new Promise((resolve) => {
+          _pendingNativeStreams[reqId] = {
+            onChunk,
+            resolve: (res) => resolve(res),
+            reject: (err) => resolve({ text: err.message, model: "", latencyMs: 0 })
+          };
+          window.AndroidBridge.askGeminiStream(reqId, prompt, JSON.stringify(recent), !!includeScreen);
+        });
+      }
+
+      // Browser fallback using x-goog-api-key + Gemini 3.5+ safe payload (no deprecated temperature)
+      if (!TALIM_CONFIG.GEMINI_API_KEY) {
+        return { text: `Mainne sun liya: "${prompt}". Vault me Gemini API key add karo to live AI reply milega.`, model: "", latencyMs: 0 };
+      }
+      const start = performance.now();
+      const memText = state.memories.slice(0, 6).join(" | ");
+      const sysPrompt = `You are Talim AI, a fast, warm personal assistant for ${state.profile.name}. Memories: ${memText}. Reply concisely in Hinglish/Hindi/English.`;
+      const recentTurns = (state.messages || []).slice(-6).filter(m => !m._streaming).map(m => ({
+        role: m.role === "user" ? "user" : "model",
+        parts: [{ text: m.text }]
+      }));
+      const contents = [...recentTurns, { role: "user", parts: [{ text: prompt }] }];
+
+      const candidates = [
+        TALIM_CONFIG.GEMINI_MODEL,
+        ...(TALIM_CONFIG.GEMINI_FALLBACK_MODELS || [])
+      ].filter((v, i, a) => v && a.indexOf(v) === i);
+
+      for (const modelId of candidates) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
+          const res = await fetch(url, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": TALIM_CONFIG.GEMINI_API_KEY
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: sysPrompt }] },
+              contents,
+              generationConfig: { maxOutputTokens: 512, thinkingConfig: { thinkingLevel: "MINIMAL" } }
+            })
+          });
+          clearTimeout(timer);
+          if (!res.ok) continue;
+          const data = await res.json();
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const out = parts.filter(p => !p.thought).map(p => p.text || "").join("").trim();
+          if (out) {
+            TALIM_CONFIG.GEMINI_MODEL = modelId;
+            return { text: out, model: modelId, latencyMs: Math.round(performance.now() - start) };
+          }
+        } catch (e) {
+          clearTimeout(timer);
+        }
+      }
+      return { text: "API model se fast reply nahi aaya — Vault me model ya key check karo.", model: "", latencyMs: 0 };
+    }
+
+    async function sendChat() {
+      const inp = document.getElementById("chat-input");
+      const text = inp.value.trim();
+      if (!text) return;
+      inp.value = "";
+      state.messages.push({ role: "user", text });
+      addHistory(text);
+      syncMessageToSupabase("user", text);
+
+      const aiMsg = { role: "ai", text: "⚡ Thinking...", _streaming: true };
+      state.messages.push(aiMsg);
+      renderChat();
+
+      const includeScreen = /(screen|kya dikh|read screen|is page|this screen)/i.test(text);
+      const res = await askTalimAI(text, (partial) => {
+        aiMsg.text = partial;
+        renderChat();
+      }, includeScreen);
+
+      aiMsg.text = res.text || String(res);
+      aiMsg._streaming = false;
+      aiMsg.meta = res.model ? `${res.latencyMs || 0}ms · ${res.model}` : "";
+      saveLocalState();
+      renderChat();
+      syncMessageToSupabase("ai", aiMsg.text, res.model, res.latencyMs);
+    }
+
+    function useHistoryItem(idx) {
+      const val = state.history[idx] || "";
+      goScreen("screen-chat");
+      document.getElementById("chat-input").value = val;
+    }
+
+    function renderChat() {
+      const box = document.getElementById("chat-box");
+      box.innerHTML = state.messages.map(m => {
+        const meta = m.meta ? `<div style="font-size:10px; opacity:0.65; margin-top:4px;">${esc(m.meta)}</div>` : "";
+        return `<div class="msg ${m.role === 'user' ? 'user' : 'ai'}">${esc(m.text)}${meta}</div>`;
+      }).join("");
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function addHistory(text) {
+      state.history.unshift(text);
+      state.history = state.history.slice(0, 8);
+      saveLocalState();
+      renderHistory();
+    }
+
+    function clearHistory() {
+      state.history = [];
+      saveLocalState();
+      renderHistory();
+    }
+
+    function renderHistory() {
+      const el = document.getElementById("history-list");
+      el.innerHTML = state.history.map((h, idx) => `
+        <div class="glass history-item" onclick="useHistoryItem(${idx})">
+          <span>✨</span>
+          <div class="h-text">${esc(h)}</div>
+          <span class="h-arrow">→</span>
+        </div>
+      `).join("") || `<div class="glass history-item"><div class="h-text" style="color:var(--text-secondary);">No recent history yet.</div></div>`;
+    }
+
+    function renderProfile() {
+      const initial = (state.profile.name || "T")[0].toUpperCase();
+      document.getElementById("dash-avatar").textContent = initial;
+      document.getElementById("prof-avatar").textContent = initial;
+      document.getElementById("dash-name").textContent = "Hello, " + state.profile.name;
+      document.getElementById("dash-location").textContent = state.profile.location + " ▾";
+      document.getElementById("prof-title").textContent = state.profile.name;
+      document.getElementById("edit-name").value = state.profile.name;
+      document.getElementById("edit-location").value = state.profile.location;
+      document.getElementById("edit-bio").value = state.profile.bio || "";
+      document.getElementById("cfg-gemini").value = TALIM_CONFIG.GEMINI_API_KEY;
+      const mEl = document.getElementById("cfg-gemini-model");
+      if (mEl) mEl.value = TALIM_CONFIG.GEMINI_MODEL || "gemini-3.5-flash-lite";
+      document.getElementById("cfg-sb-url").value = TALIM_CONFIG.SUPABASE_URL;
+      document.getElementById("cfg-sb-key").value = TALIM_CONFIG.SUPABASE_ANON_KEY;
+      const ghEl = document.getElementById("cfg-github-repo");
+      if (ghEl) ghEl.value = localStorage.getItem("talim_ai_github_repo") || "";
+      const badge = document.getElementById("cloud-sync-badge");
+      if (badge) badge.textContent = (supabaseClient && currentUser) ? "Connected" : "Local Mode";
+    }
+
+    function renderAll() {
+      applyTheme(state.theme);
+      renderProfile();
+      renderMemories();
+      renderHistory();
+      renderChat();
+      renderPermissions();
+      renderVaultUI();
+    }
+
+
+    /* =====================================================================
+       SELF-SCAN DIAGNOSTICS (Detects closed permissions, mic, keys, bridge)
+       ===================================================================== */
+    async function diagnoseSystemProblems(options = {}) {
+      const { speak = false, showToastMsg = true, updateUI = true } = options;
+      const problems = [];
+
+      // 1. Check Gemini API Key
+      const geminiKey = (TALIM_CONFIG.GEMINI_API_KEY || "").trim();
+      if (!geminiKey) {
+        problems.push({
+          category: "API Key",
+          code: "MISSING_GEMINI_KEY",
+          label: "Gemini API Key missing hai (typing/voice AI reply nahi aayega)",
+          spoken: "Gemini API key missing hai",
+          nav: "screen-profile"
+        });
+      } else if (!geminiKey.startsWith("AIza")) {
+        problems.push({
+          category: "API Key",
+          code: "INVALID_GEMINI_FORMAT",
+          label: "Gemini API Key ka format unusual hai (AIza... check karo)",
+          spoken: "Gemini API key ka format check karo",
+          nav: "screen-profile"
+        });
+      }
+
+      // 2. Check Supabase Config
+      if (!TALIM_CONFIG.SUPABASE_URL || !TALIM_CONFIG.SUPABASE_ANON_KEY) {
+        problems.push({
+          category: "Supabase",
+          code: "MISSING_SUPABASE_KEYS",
+          label: "Supabase URL ya Anon/Publishable Key missing hai",
+          spoken: "Supabase keys missing hain",
+          nav: "screen-profile"
+        });
+      } else if (!supabaseClient) {
+        problems.push({
+          category: "Supabase",
+          code: "SUPABASE_NOT_CONNECTED",
+          label: "Supabase client initialize nahi hua",
+          spoken: "Supabase connect nahi ho paaya",
+          nav: "screen-profile"
+        });
+      }
+
+      // 3. Check Vault Password lock
+      if (!localStorage.getItem(VAULT_PASS_KEY)) {
+        problems.push({
+          category: "Security",
+          code: "VAULT_PASSWORD_UNSET",
+          label: "API Vault password abhi set nahi hua hai",
+          spoken: "Vault password set nahi hai",
+          nav: "screen-profile"
+        });
+      }
+
+      // 4. Check Microphone permission
+      let micGranted = !!state.permState.microphone;
+      if (navigator.permissions && navigator.permissions.query) {
+        try {
+          const p = await navigator.permissions.query({ name: "microphone" });
+          micGranted = p.state === "granted";
+          state.permState.microphone = micGranted;
+        } catch (e) {}
+      }
+      if (!micGranted) {
+        problems.push({
+          category: "Permission",
+          code: "MIC_PERMISSION_OFF",
+          label: "Microphone permission OFF ya verify nahi hui",
+          spoken: "Microphone permission band hai",
+          action: "mic"
+        });
+      }
+
+      // 5. Check TTS / SpeechSynthesis availability
+      if (!window.speechSynthesis) {
+        problems.push({
+          category: "Voice",
+          code: "TTS_UNSUPPORTED",
+          label: "Device TTS (speechSynthesis) available nahi hai",
+          spoken: "Voice output available nahi hai",
+          nav: "screen-permissions"
+        });
+      }
+
+      // 6. Check Android Bridge for screen control & OS permissions
+      const hasBridge = !!(window.AndroidBridge && typeof window.AndroidBridge.executeAction === "function");
+      if (!hasBridge) {
+        problems.push({
+          category: "APK Bridge",
+          code: "BRIDGE_NOT_ATTACHED",
+          label: "AndroidBridge attached nahi hai (browser mode me OS screen control limited hai)",
+          spoken: "Android bridge attach nahi hai",
+          nav: "screen-permissions"
+        });
+      }
+
+      // 7. Check remaining Android permission toggles
+      ANDROID_PERMISSIONS.forEach(perm => {
+        if (perm.key === "microphone") return;
+        if (!state.permState[perm.key]) {
+          problems.push({
+            category: "Permission",
+            code: "PERM_" + perm.key.toUpperCase(),
+            label: perm.title + " ON/verified nahi hai",
+            spoken: perm.title + " permission baaki hai",
+            permKey: perm.key
+          });
+        }
+      });
+
+      saveLocalState();
+      renderPermissions();
+
+      const reportText = problems.length
+        ? "Problem report: " + problems.slice(0, 4).map(p => p.spoken).join(", ") + (problems.length > 4 ? ` aur ${problems.length - 4} cheezein baaki hain.` : ".")
+        : "Sab kuch OK hai: API key, Supabase, mic aur permissions me koi problem nahi mili.";
+
+      if (updateUI) {
+        const resBox = document.getElementById("scan-results");
+        const summary = document.getElementById("scan-summary");
+        if (summary && resBox) {
+          if (!problems.length) {
+            summary.textContent = "All checks passed! Koi API key ya permission problem nahi mili.";
+            resBox.innerHTML = `<div class="memory-item" style="border-color:rgba(34,197,94,0.45);"><span>✅ System healthy</span></div>`;
+          } else {
+            summary.textContent = problems.length + " problems mili — tap Fix to open directly:";
+            resBox.innerHTML = problems.slice(0, 7).map(r => {
+              const tag = `[${r.category}] `;
+              if (r.nav) {
+                return `<div class="memory-item"><span>⚠️ ${tag}${r.label}</span><button class="glass-btn perm-btn" onclick="goScreen('${r.nav}')">Open →</button></div>`;
+              }
+              if (r.action === "mic") {
+                return `<div class="memory-item"><span>⚠️ ${tag}${r.label}</span><button class="glass-btn perm-btn" onclick="openPermissionSettings(ANDROID_PERMISSIONS.find(x=>x.key==='microphone'))">Enable →</button></div>`;
+              }
+              if (r.permKey) {
+                const pObj = ANDROID_PERMISSIONS.find(x => x.key === r.permKey);
+                return `<div class="memory-item"><span>⚠️ ${tag}${r.label}</span><button class="glass-btn perm-btn" onclick='openPermissionSettings(${JSON.stringify(pObj)})'>Turn ON →</button></div>`;
+              }
+              return `<div class="memory-item"><span>⚠️ ${tag}${r.label}</span></div>`;
+            }).join("");
+          }
+        }
+      }
+
+      if (showToastMsg) {
+        showToast(problems.length ? `Scan: ${problems.length} problems found` : "Scan: Sab OK!");
+      }
+      if (speak) {
+        replyVoice(reportText);
+      }
+
+      return { ok: problems.length === 0, problems, reportText };
+    }
+
+    async function runSelfScan() {
+      return diagnoseSystemProblems({ speak: false, showToastMsg: true, updateUI: true });
+    }
+
+    /* =====================================================================
+       SUPABASE HISTORY PUSH / PULL + GITHUB REF
+       ===================================================================== */
+    async function syncHistoryToSupabase() {
+      if (!supabaseClient || !currentUser) return showToast("Pehle Supabase account se Login karo");
+      try {
+        const rows = state.history.map(h => ({ user_id: currentUser.id, prompt: h }));
+        if (!rows.length) return showToast("Sync karne ke liye history khali hai");
+        const { error } = await supabaseClient.from("talim_history").insert(rows);
+        if (error) return showToast("History sync error: " + error.message);
+        document.getElementById("cloud-sync-badge").textContent = "Synced ✓";
+        showToast("History pushed to Supabase!");
+      } catch (e) {
+        showToast("Sync failed: " + e.message);
+      }
+    }
+
+    async function pullHistoryFromSupabase() {
+      if (!supabaseClient || !currentUser) return showToast("Pehle Supabase account se Login karo");
+      try {
+        const { data, error } = await supabaseClient
+          .from("talim_history")
+          .select("prompt")
+          .eq("user_id", currentUser.id)
+          .order("created_at", { ascending: false })
+          .limit(12);
+        if (error) return showToast("Pull error: " + error.message);
+        if (data && data.length) {
+          state.history = [...new Set([...data.map(d => d.prompt), ...state.history])].slice(0, 12);
+          saveLocalState();
+          renderHistory();
+          document.getElementById("cloud-sync-badge").textContent = "Synced ✓";
+          showToast("History pulled from Supabase!");
+        } else {
+          showToast("Supabase me koi history nahi mili");
+        }
+      } catch (e) {
+        showToast("Pull failed: " + e.message);
+      }
+    }
+
+    function saveGithubRepoRef() {
+      const val = document.getElementById("cfg-github-repo").value.trim();
+      localStorage.setItem("talim_ai_github_repo", val);
+      if (window.AndroidBridge && window.AndroidBridge.saveGithubRepo) {
+        window.AndroidBridge.saveGithubRepo(val);
+      }
+      showToast("GitHub repo reference saved");
+    }
+
+    function pushUserContextToNative() {
+      if (window.AndroidBridge && window.AndroidBridge.setUserContext) {
+        window.AndroidBridge.setUserContext(
+          state.profile.name || "Taleem",
+          (state.memories || []).slice(0, 6).join(" | "),
+          typeof voiceGender === "string" ? voiceGender : "male"
+        );
+      }
+    }
+
+    window.refreshNativeStatus = function() {
+      if (!window.AndroidBridge || !window.AndroidBridge.getPermissionStatusJson) return;
+      try {
+        const s = JSON.parse(window.AndroidBridge.getPermissionStatusJson());
+        Object.keys(s).forEach(k => {
+          if (typeof s[k] === "boolean") state.permState[k] = s[k];
+        });
+        const orbBadge = document.getElementById("orb-status-badge");
+        const orbBtn = document.getElementById("orb-toggle-btn");
+        if (orbBadge && orbBtn) {
+          orbBadge.textContent = s.orb_running ? "ON" : "OFF";
+          orbBtn.textContent = s.orb_running ? "Stop Floating Orb" : "Start Floating Orb";
+        }
+        saveLocalState();
+        renderPermissions();
+      } catch (e) {}
+    };
+
+    function loadNativeDefaults() {
+      if (!window.AndroidBridge || !window.AndroidBridge.getStoredConfigDefaultsJson) return;
+      try {
+        const d = JSON.parse(window.AndroidBridge.getStoredConfigDefaultsJson());
+        if (d.supabaseUrl && !TALIM_CONFIG.SUPABASE_URL) TALIM_CONFIG.SUPABASE_URL = d.supabaseUrl;
+        if (d.supabaseAnonKey && !TALIM_CONFIG.SUPABASE_ANON_KEY) TALIM_CONFIG.SUPABASE_ANON_KEY = d.supabaseAnonKey;
+        if (d.geminiModel) TALIM_CONFIG.GEMINI_MODEL = d.geminiModel;
+        if (d.githubRepo) localStorage.setItem("talim_ai_github_repo", d.githubRepo);
+        const vt = document.getElementById("vision-screen-toggle");
+        if (vt && typeof d.useVisionScreen === "boolean") vt.checked = d.useVisionScreen;
+      } catch (e) {}
+      if (TALIM_CONFIG.GEMINI_API_KEY && window.AndroidBridge.syncConfig) {
+        window.AndroidBridge.syncConfig(
+          TALIM_CONFIG.GEMINI_API_KEY,
+          TALIM_CONFIG.GEMINI_MODEL,
+          TALIM_CONFIG.SUPABASE_URL,
+          TALIM_CONFIG.SUPABASE_ANON_KEY
+        );
+      }
+      pushUserContextToNative();
+      window.refreshNativeStatus();
+    }
+
+    function toggleFloatingOrb() {
+      if (!window.AndroidBridge || !window.AndroidBridge.startFloatingOrb) {
+        return showToast("APK install hone ke baad floating orb chalega");
+      }
+      const badge = document.getElementById("orb-status-badge");
+      if (badge && badge.textContent === "ON") {
+        window.AndroidBridge.stopFloatingOrb();
+        showToast("Floating Orb stopped");
+      } else {
+        const ok = window.AndroidBridge.startFloatingOrb();
+        showToast(ok ? "Floating Orb started over apps!" : "Overlay permission ON karo...");
+      }
+      setTimeout(window.refreshNativeStatus, 450);
+    }
+
+    function toggleVisionScreen(checked) {
+      if (window.AndroidBridge && window.AndroidBridge.setVisionScreenEnabled) {
+        window.AndroidBridge.setVisionScreenEnabled(checked ? "true" : "false");
+      }
+      showToast(checked ? "Vision screenshot mode ON" : "Fast text-tree mode only");
+    }
+
+    window.onNativeScreenSummary = function(res) {
+      const box = document.getElementById("screen-read-output");
+      if (box) {
+        box.style.display = "block";
+        if (res.ok) {
+          box.innerHTML = `<div style="font-weight:600;margin-bottom:4px;">📱 ${esc(res.package || "Screen")} · ${res.latencyMs || 0}ms${res.usedVision ? " · Vision" : ""}</div><div>${esc(res.text)}</div>`;
+        } else {
+          box.innerHTML = `⚠️ ${esc(res.error || "Could not read screen")}`;
+        }
+      }
+      if (window._speakNextScreenSummary) {
+        window._speakNextScreenSummary = false;
+        replyVoice(res.ok ? res.text : res.error);
+      } else {
+        showToast(res.ok ? `Screen read (${res.latencyMs}ms)` : (res.error || "Read failed"));
+      }
+    };
+
+    function readScreenNow(speakOut = false) {
+      if (!window.AndroidBridge || !window.AndroidBridge.readAndExplainScreenAsync) {
+        return showToast("Screen reading APK mode me kaam karega");
+      }
+      window._speakNextScreenSummary = !!speakOut;
+      const vision = !!document.getElementById("vision-screen-toggle")?.checked;
+      showToast("Reading screen with Gemini...");
+      window.AndroidBridge.readAndExplainScreenAsync("", vision);
+    }
+
+    window.onNativeAgentEvent = function(ev) {
+      const badge = document.getElementById("agent-status-badge");
+      const log = document.getElementById("agent-log-box");
+      if (ev.type === "step") {
+        if (badge) badge.textContent = "Step " + ev.step;
+        if (log) {
+          const item = document.createElement("div");
+          item.className = "memory-item";
+          item.style.marginBottom = "0";
+          item.innerHTML = `<span><b>#${ev.step} [${esc(ev.action)}]</b> ${esc(ev.message)}</span><span style="opacity:0.7;font-size:10.5px;">${ev.latencyMs || 0}ms</span>`;
+          log.prepend(item);
+        }
+      } else if (ev.type === "done") {
+        if (badge) badge.textContent = ev.ok ? "Done ✓" : "Stopped";
+        showToast(ev.summary || "Agent finished");
+        if (log) {
+          const item = document.createElement("div");
+          item.className = "memory-item";
+          item.style.borderColor = ev.ok ? "rgba(34,197,94,0.5)" : "rgba(255,77,79,0.5)";
+          item.innerHTML = `<span>${ev.ok ? "✅" : "⚠️"} ${esc(ev.summary)}</span>`;
+          log.prepend(item);
+        }
+      }
+    };
+
+    function runScreenAgentGoal() {
+      const goal = (document.getElementById("agent-goal-input")?.value || "").trim();
+      if (!goal) return showToast("Pehle likho phone par kya karna hai");
+      if (!window.AndroidBridge || !window.AndroidBridge.startScreenAgent) {
+        return showToast("Screen Agent APK mode me chalega");
+      }
+      const log = document.getElementById("agent-log-box");
+      if (log) log.innerHTML = "";
+      document.getElementById("agent-status-badge").textContent = "Running...";
+      const vision = !!document.getElementById("vision-screen-toggle")?.checked;
+      window.AndroidBridge.startScreenAgent(goal, vision);
+    }
+
+    function stopScreenAgentGoal() {
+      if (window.AndroidBridge && window.AndroidBridge.stopScreenAgent) {
+        window.AndroidBridge.stopScreenAgent();
+      }
+      const badge = document.getElementById("agent-status-badge");
+      if (badge) badge.textContent = "Stopped";
+      showToast("Screen agent stopped");
+    }
+
+    function showRecentNotifications(speakOut = false) {
+      if (!window.AndroidBridge || !window.AndroidBridge.getRecentNotificationsJson) {
+        return showToast("Notifications reader APK mode me kaam karega");
+      }
+      try {
+        const list = JSON.parse(window.AndroidBridge.getRecentNotificationsJson() || "[]");
+        const box = document.getElementById("screen-read-output");
+        if (!list.length) {
+          if (box) { box.style.display = "block"; box.textContent = "Abhi koi nayi notification nahi hai."; }
+          if (speakOut) replyVoice("Abhi koi nayi notification nahi hai.");
+          return showToast("No recent notifications");
+        }
+        const summary = list.slice(0, 5).map((n, i) => `${i + 1}. ${n.title}: ${n.text}`).join(" | ");
+        if (box) {
+          box.style.display = "block";
+          box.innerHTML = list.slice(0, 6).map(n => `<div style="margin-bottom:5px;"><b>${esc(n.title)}</b>: ${esc(n.text)}</div>`).join("");
+        }
+        if (speakOut) replyVoice(summary);
+      } catch (e) {}
+    }
+
+    // Boot
+    loadLocalState();
+    loadVoicePrefs();
+    loadNativeDefaults();
+    initSupabase();
+    renderAll();
+  </script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Antenna -->
+    <path android:fillColor="#FF424E" android:pathData="M86,44h28a6,6 0 0 1 6,6v0a6,6 0 0 1 -6,6h-28a6,6 0 0 1 -6,-6v0a6,6 0 0 1 6,-6z" />
+    <!-- Ear Pods -->
+    <path android:fillColor="#CBD5E1" android:pathData="M53,68h4a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-4a4,4 0 0 1 -4,-4v-14a4,4 0 0 1 4,-4z" />
+    <path android:fillColor="#CBD5E1" android:pathData="M143,68h4a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-4a4,4 0 0 1 -4,-4v-14a4,4 0 0 1 4,-4z" />
+    <!-- Head -->
+    <path android:fillColor="#F8FAFC" android:pathData="M82,56h36a26,26 0 0 1 26,26v2a26,26 0 0 1 -26,26h-36a26,26 0 0 1 -26,-26v-2a26,26 0 0 1 26,-26z" />
+    <!-- Visor -->
+    <path android:fillColor="#111827" android:pathData="M82,69h36a14,14 0 0 1 14,14v0a14,14 0 0 1 -14,14h-36a14,14 0 0 1 -14,-14v0a14,14 0 0 1 14,-14z" />
+    <!-- Glowing Eyes -->
+    <path android:fillColor="#FF4D4F" android:pathData="M82,79h8a4,4 0 0 1 4,4v0a4,4 0 0 1 -4,4h-8a4,4 0 0 1 -4,-4v0a4,4 0 0 1 4,-4z" />
+    <path android:fillColor="#FF4D4F" android:pathData="M110,79h8a4,4 0 0 1 4,4v0a4,4 0 0 1 -4,4h-8a4,4 0 0 1 -4,-4v0a4,4 0 0 1 4,-4z" />
+    <!-- Body -->
+    <path android:fillColor="#E2E8F0" android:pathData="M70,116h60c4,22 -6,42 -30,42s-34,-20 -30,-42z" />
+    <!-- Floating Arms -->
+    <path android:fillColor="#F1F5F9" android:pathData="M56,118a8,18 0 1 0 0,34a8,18 0 1 0 0,-34z" />
+    <path android:fillColor="#F1F5F9" android:pathData="M144,118a8,18 0 1 0 0,34a8,18 0 1 0 0,-34z" />
+    <!-- Core -->
+    <path android:fillColor="#1E293B" android:pathData="M100,126a11,11 0 1 0 0,22a11,11 0 1 0 0,-22z" />
+    <path android:fillColor="#FF424E" android:pathData="M100,130a7,7 0 1 0 0,14a7,7 0 1 0 0,-14z" />
+</vector>
