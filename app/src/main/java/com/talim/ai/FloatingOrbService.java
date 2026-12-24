@@ -414,13 +414,53 @@ public class FloatingOrbService extends Service {
             voice.speak("Flashlight toggle kar di.");
             return;
         }
-        if (q.contains("home") && q.length() < 18) { device.executeAction("go_home"); showStatus("Home"); return; }
-        if (q.contains("back") && q.length() < 18) { device.executeAction("go_back"); showStatus("Back"); return; }
-        if (q.contains("scroll down") || q.contains("neeche scroll")) { device.executeAction("scroll_down"); showStatus("Scrolled down"); return; }
-        if (q.contains("scroll up") || q.contains("upar scroll")) { device.executeAction("scroll_up"); showStatus("Scrolled up"); return; }
+        if (q.contains("home") && q.length() < 18) {
+            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+            String msg = acc != null && acc.performGlobal("home") ? "Home" : "Accessibility live connected nahi hai";
+            showStatus(msg); return;
+        }
+        if (q.contains("back") && q.length() < 18) {
+            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+            String msg = acc != null && acc.performGlobal("back") ? "Back" : "Accessibility live connected nahi hai";
+            showStatus(msg); return;
+        }
+        if (q.contains("recents") && q.length() < 20) {
+            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+            showStatus(acc != null && acc.performGlobal("recents") ? "Recents" : "Accessibility OFF"); return;
+        }
+        if (q.contains("scroll down") || q.contains("neeche scroll")) {
+            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+            showStatus(acc != null ? acc.scrollNodeOrGestureDetailed("down").reason : "Accessibility OFF"); return;
+        }
+        if (q.contains("scroll up") || q.contains("upar scroll")) {
+            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+            showStatus(acc != null ? acc.scrollNodeOrGestureDetailed("up").reason : "Accessibility OFF"); return;
+        }
 
-        if (q.contains("khol") || q.contains("open ") || q.contains("tap ") || q.contains("click ")
-                || q.contains("search ") || q.contains("type ") || q.contains("likh") || q.contains("bhejo")) {
+        // Instant zero-tap voice app launch (e.g. "YouTube kholo", "WhatsApp open karo", "Camera chalao")
+        JSONObject launch = device.launchAppByVoice(text);
+        if (launch.optBoolean("isLaunch", false)) {
+            boolean ok = launch.optBoolean("ok", false);
+            String spoken = launch.optString("spoken", ok ? "Opening app..." : launch.optString("error", "App not found."));
+            showStatus(ok ? spoken : launch.optString("error", spoken));
+            voice.speak(spoken);
+            String followUp = launch.optString("followUpGoal", "").trim();
+            if (ok && !followUp.isEmpty()) {
+                mainHandler.postDelayed(() -> agent.runGoalAsync(followUp, false, new ScreenAgentController.AgentCallback() {
+                    @Override public void onStep(int step, String action, String message, long latencyMs) {
+                        showStatus("Step " + step + ": " + message + " (" + latencyMs + "ms)");
+                    }
+                    @Override public void onFinished(boolean success, String summary) {
+                        showStatus(summary);
+                        voice.speak(summary);
+                    }
+                }), 1400);
+            }
+            return;
+        }
+
+        // Multi-step screen task
+        if (q.contains("tap ") || q.contains("click ") || q.contains("search ") || q.contains("type ") || q.contains("likh") || q.contains("bhejo")) {
             agent.runGoalAsync(text, false, new ScreenAgentController.AgentCallback() {
                 @Override public void onStep(int step, String action, String message, long latencyMs) {
                     showStatus("Step " + step + ": " + message + " (" + latencyMs + "ms)");
@@ -433,14 +473,16 @@ public class FloatingOrbService extends Service {
             return;
         }
 
+        // Fast Gemini Q&A with automatic live Google Search grounding on time-sensitive queries
         new Thread(() -> {
             TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
-            String screenCtx = acc != null ? acc.captureScreenSnapshot().compactText : "";
+            String screenCtx = (acc != null && q.contains("screen")) ? acc.captureScreenSnapshot().compactText : "";
             String sys = "You are Talim AI floating assistant. Reply ultra-concisely (1-3 sentences) in Hinglish/Hindi/English.";
             String prompt = screenCtx.isEmpty() ? text : ("User asked: " + text + "\nCurrent screen:\n" + screenCtx);
-            GeminiClient.GeminiReply r = gemini.generateFast(sys, prompt, null, "MINIMAL", 260, false);
+            GeminiClient.GeminiReply r = gemini.generateFast(sys, prompt, null, "MINIMAL", 260, false, true);
             String out = r.ok ? r.text : r.error;
-            showStatus(out + (r.ok ? " (" + r.latencyMs + "ms)" : ""));
+            String badge = r.ok ? (" (" + r.latencyMs + "ms" + (r.grounded ? " · Live" : "") + ")") : "";
+            showStatus(out + badge);
             voice.speak(out);
         }, "TalimOrbAsk").start();
     }

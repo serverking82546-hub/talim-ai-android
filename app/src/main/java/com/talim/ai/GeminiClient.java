@@ -10,28 +10,39 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
 
 /**
- * Ultra-low-latency Gemini API client using native Android HttpsURLConnection
- * (HTTP/2 / TLS keep-alive pooling via Android's built-in OkHttp stack).
- *
- * - Sends API key via x-goog-api-key header (2026 Google AI Studio best practice).
+ * Ultra-low-latency Gemini API client with Real-Time Web Grounding:
+ * - Sends API key via x-goog-api-key header (2026 best practice).
  * - Defaults to gemini-3.5-flash-lite with MINIMAL thinking for fastest reply.
- * - Streams tokens via streamGenerateContent?alt=sse for instant perceived speed.
- * - Supports multimodal screen screenshots + JSON structured actions for screen control.
+ * - Injects current local date/time (IST/device tz) so "today/aaj/date" answers stay accurate.
+ * - Wires Gemini Grounding with Google Search ("tools":[{"google_search":{}}]) on
+ *   time-sensitive queries (weather, news, cricket scores, prices, current events, dates).
+ * - If grounding returns HTTP 400 on a key/model, falls back to lightweight live web snippets
+ *   (DuckDuckGo Instant Answer + Google News RSS) so answers stay fresh & cited.
+ * - Gracefully handles offline/DNS/timeout errors with clear spoken + UI fallback messages.
  */
 public class GeminiClient {
     private static final String TAG = "TalimGemini";
     private static final String BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
     private static final int CONNECT_TIMEOUT_MS = 5000;
-    private static final int READ_TIMEOUT_MS = 18000;
+    private static final int READ_TIMEOUT_MS = 20000;
 
     private static final String[] FALLBACK_MODELS = {
             "gemini-3.5-flash-lite",
@@ -41,25 +52,40 @@ public class GeminiClient {
             "gemini-3.1-flash-lite"
     };
 
+    private static final Pattern TIME_SENSITIVE_PATTERN = Pattern.compile(
+            "\\b(weather|mausam|temperature|rain|news|khabar|headline|score|cricket|match|ipl|world cup|"
+                    + "price|rate|gold|silver|petrol|diesel|bitcoin|btc|stock|share|sensex|nifty|dollar|usd|inr|"
+                    + "today|tonight|tomorrow|yesterday|aaj|abhi|kal|latest|current|live|now|right now|breaking|"
+                    + "date|tarikh|samay|time|who won|winner|election|update|release|2026|2027|recent)\\b",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+    );
+
     public interface StreamListener {
         void onChunk(String deltaText, String fullText);
-        void onComplete(String fullText, String modelUsed, long latencyMs);
-        void onError(String message);
+        void onComplete(String fullText, String modelUsed, long latencyMs, boolean grounded, JSONArray sources);
+        void onError(String message, boolean offline);
     }
 
     public static class GeminiReply {
         public final boolean ok;
+        public final boolean offline;
+        public final boolean grounded;
         public final String text;
         public final String modelUsed;
         public final long latencyMs;
         public final String error;
+        public final JSONArray sources;
 
-        public GeminiReply(boolean ok, String text, String modelUsed, long latencyMs, String error) {
+        public GeminiReply(boolean ok, boolean offline, boolean grounded, String text, String modelUsed,
+                           long latencyMs, String error, JSONArray sources) {
             this.ok = ok;
+            this.offline = offline;
+            this.grounded = grounded;
             this.text = text;
             this.modelUsed = modelUsed;
             this.latencyMs = latencyMs;
             this.error = error;
+            this.sources = sources == null ? new JSONArray() : sources;
         }
     }
 
@@ -69,16 +95,11 @@ public class GeminiClient {
         this.prefs = prefs;
     }
 
-    /**
-     * Opens a tiny HEAD/OPTIONS-style connection in the background on app launch
-     * so DNS + TLS 1.3 handshake to generativelanguage.googleapis.com are already warm.
-     */
     public void warmUpAsync() {
         new Thread(() -> {
             HttpsURLConnection conn = null;
             try {
-                URL url = new URL("https://generativelanguage.googleapis.com/");
-                conn = (HttpsURLConnection) url.openConnection();
+                conn = (HttpsURLConnection) new URL("https://generativelanguage.googleapis.com/").openConnection();
                 conn.setRequestMethod("HEAD");
                 conn.setConnectTimeout(3000);
                 conn.setReadTimeout(3000);
@@ -90,22 +111,42 @@ public class GeminiClient {
         }, "TalimGeminiWarmup").start();
     }
 
+    public static boolean isTimeSensitiveQuery(String query) {
+        if (query == null || query.trim().isEmpty()) return false;
+        String q = query.trim();
+        if (TIME_SENSITIVE_PATTERN.matcher(q).find()) return true;
+        return q.contains("आज") || q.contains("मौसम") || q.contains("ताजा") || q.contains("खबर")
+                || q.contains("स्कोर") || q.contains("क्रिकेट") || q.contains("रेट") || q.contains("कीमत")
+                || q.contains("तारीख") || q.contains("अभी");
+    }
+
+    private static String currentLocalDateContext() {
+        SimpleDateFormat sdf = new SimpleDateFormat("EEEE, dd MMMM yyyy HH:mm z", Locale.ENGLISH);
+        sdf.setTimeZone(TimeZone.getDefault());
+        return "Current device date/time: " + sdf.format(new Date()) + ".";
+    }
+
+    private boolean shouldUseLiveWeb(String userPrompt, String modeOverride) {
+        String mode = (modeOverride == null || modeOverride.isEmpty())
+                ? prefs.getString(SecurePrefs.K_WEB_GROUNDING_MODE, "auto")
+                : modeOverride;
+        if ("off".equalsIgnoreCase(mode)) return false;
+        if ("on".equalsIgnoreCase(mode)) return true;
+        return isTimeSensitiveQuery(userPrompt);
+    }
+
     private List<String> buildModelChain(String preferred) {
         Set<String> set = new LinkedHashSet<>();
-        if (preferred != null && !preferred.trim().isEmpty()) {
-            set.add(preferred.trim());
-        }
+        if (preferred != null && !preferred.trim().isEmpty()) set.add(preferred.trim());
         String saved = prefs.getGeminiModel();
-        if (saved != null && !saved.trim().isEmpty()) {
-            set.add(saved.trim());
-        }
+        if (saved != null && !saved.trim().isEmpty()) set.add(saved.trim());
         for (String m : FALLBACK_MODELS) set.add(m);
         return new ArrayList<>(set);
     }
 
     /**
-     * Streams a fast reply token-by-token using SSE. Automatically falls back
-     * across Gemini Flash/Lite models if a model returns 404/429/503.
+     * Streams a fast reply token-by-token using SSE, automatically enabling Google Search grounding
+     * for live/time-sensitive questions with graceful fallback to web RSS/DDG or offline message.
      */
     public void generateStream(
             String systemPrompt,
@@ -114,21 +155,35 @@ public class GeminiClient {
             String jpegBase64,
             String thinkingLevel,
             int maxTokens,
+            String webModeOverride,
             StreamListener listener
     ) {
         String apiKey = prefs.getGeminiApiKey();
         if (apiKey == null || apiKey.trim().isEmpty()) {
-            if (listener != null) listener.onError("Gemini API key missing — Profile Vault me key add karo.");
+            if (listener != null) listener.onError("Gemini API key missing — Profile Vault me key add karo.", false);
             return;
         }
         long startNs = System.nanoTime();
+        boolean wantLiveWeb = shouldUseLiveWeb(userPrompt, webModeOverride) && (jpegBase64 == null || jpegBase64.isEmpty());
+        String effectiveSys = (systemPrompt == null ? "" : systemPrompt.trim()) + " " + currentLocalDateContext();
+        if (wantLiveWeb) {
+            effectiveSys += " Use live Google Search results when needed and answer concisely with current facts.";
+        }
+
         List<String> models = buildModelChain(null);
         String lastErr = "No Gemini model responded.";
+        boolean sawNetworkError = false;
+        boolean tryGrounding = wantLiveWeb;
+        String fallbackWebContext = "";
+        JSONArray fallbackSources = new JSONArray();
 
         for (String model : models) {
             HttpsURLConnection conn = null;
             try {
-                JSONObject payload = buildPayload(systemPrompt, userPrompt, historyTurns, jpegBase64, thinkingLevel, maxTokens, false);
+                String promptWithCtx = fallbackWebContext.isEmpty()
+                        ? userPrompt
+                        : userPrompt + "\n\n[LIVE WEB SEARCH SNIPPETS]\n" + fallbackWebContext;
+                JSONObject payload = buildPayload(effectiveSys, promptWithCtx, historyTurns, jpegBase64, thinkingLevel, maxTokens, false, tryGrounding);
                 URL url = new URL(BASE + encodeModel(model) + ":streamGenerateContent?alt=sse");
                 conn = (HttpsURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
@@ -142,29 +197,61 @@ public class GeminiClient {
 
                 byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
                 conn.setFixedLengthStreamingMode(body.length);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(body);
-                }
+                try (OutputStream os = conn.getOutputStream()) { os.write(body); }
 
                 int code = conn.getResponseCode();
                 if (code < 200 || code >= 300) {
-                    lastErr = "HTTP " + code + " on " + model + ": " + readErrorSnippet(conn);
+                    String errBody = readErrorSnippet(conn);
+                    lastErr = "HTTP " + code + " on " + model + ": " + errBody;
                     Log.w(TAG, lastErr);
-                    // Invalid API key won't succeed on another model — fail fast
-                    if (code == 401 || (code == 400 && lastErr.contains("API_KEY_INVALID"))) {
-                        if (listener != null) listener.onError("Gemini API key invalid hai. Vault me key check karo.");
+                    if (code == 401 || (code == 400 && errBody.contains("API_KEY_INVALID"))) {
+                        if (listener != null) listener.onError("Gemini API key invalid hai. Vault me key check karo.", false);
                         return;
                     }
-                    continue;
+                    // If grounding tool is rejected on this model/key tier, fetch lightweight live snippets & retry ungrounded!
+                    if (tryGrounding && (code == 400 || code == 403 || code == 429)) {
+                        tryGrounding = false;
+                        WebFallback fb = fetchLiveWebSnippetFallback(userPrompt);
+                        fallbackWebContext = fb.text;
+                        fallbackSources = fb.sources;
+                        // Retry immediately on the same model without google_search tool
+                        JSONObject retryPayload = buildPayload(effectiveSys,
+                                fallbackWebContext.isEmpty() ? userPrompt : userPrompt + "\n\n[LIVE WEB SEARCH SNIPPETS]\n" + fallbackWebContext,
+                                historyTurns, jpegBase64, thinkingLevel, maxTokens, false, false);
+                        conn.disconnect();
+                        conn = (HttpsURLConnection) new URL(BASE + encodeModel(model) + ":streamGenerateContent?alt=sse").openConnection();
+                        conn.setRequestMethod("POST");
+                        conn.setDoOutput(true);
+                        conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                        conn.setReadTimeout(READ_TIMEOUT_MS);
+                        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                        conn.setRequestProperty("Accept", "text/event-stream");
+                        conn.setRequestProperty("x-goog-api-key", apiKey.trim());
+                        byte[] rb = retryPayload.toString().getBytes(StandardCharsets.UTF_8);
+                        conn.setFixedLengthStreamingMode(rb.length);
+                        try (OutputStream os = conn.getOutputStream()) { os.write(rb); }
+                        code = conn.getResponseCode();
+                        if (code < 200 || code >= 300) continue;
+                    } else {
+                        continue;
+                    }
                 }
 
                 StringBuilder full = new StringBuilder();
+                Map<String, String> sourceMap = new LinkedHashMap<>();
+                boolean sawGroundingMeta = !fallbackWebContext.isEmpty();
+                for (int i = 0; i < fallbackSources.length(); i++) {
+                    JSONObject s = fallbackSources.optJSONObject(i);
+                    if (s != null) sourceMap.put(s.optString("url"), s.optString("title"));
+                }
+
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = br.readLine()) != null) {
                         if (!line.startsWith("data:")) continue;
                         String jsonStr = line.substring(5).trim();
                         if (jsonStr.isEmpty() || "[DONE]".equals(jsonStr)) continue;
+                        if (collectGroundingSources(jsonStr, sourceMap)) sawGroundingMeta = true;
                         String chunk = extractText(jsonStr);
                         if (!chunk.isEmpty()) {
                             full.append(chunk);
@@ -176,9 +263,15 @@ public class GeminiClient {
                 String result = full.toString().trim();
                 if (!result.isEmpty()) {
                     long ms = (System.nanoTime() - startNs) / 1_000_000L;
-                    if (listener != null) listener.onComplete(result, model, ms);
+                    JSONArray srcArr = mapToSourceArray(sourceMap);
+                    if (listener != null) listener.onComplete(result, model, ms, sawGroundingMeta || srcArr.length() > 0, srcArr);
                     return;
                 }
+            } catch (java.net.UnknownHostException | java.net.SocketTimeoutException | java.net.ConnectException netErr) {
+                sawNetworkError = true;
+                lastErr = "Network offline/timeout: " + netErr.getMessage();
+                Log.w(TAG, lastErr);
+                break;
             } catch (Throwable t) {
                 lastErr = model + ": " + t.getMessage();
                 Log.w(TAG, "Stream error on " + lastErr);
@@ -186,141 +279,215 @@ public class GeminiClient {
                 if (conn != null) conn.disconnect();
             }
         }
-        if (listener != null) listener.onError("Fast reply nahi aaya (" + lastErr + ")");
+        if (listener != null) {
+            if (sawNetworkError) {
+                listener.onError("Internet offline ya slow hai — abhi live data fetch nahi ho paaya. Network check karke phir try karo.", true);
+            } else {
+                listener.onError("Fast reply nahi aaya (" + lastErr + ")", false);
+            }
+        }
     }
 
-    /**
-     * Synchronous fast call (for screen agent JSON decisions, voice commands, and background overlay).
-     */
     public GeminiReply generateFast(
-            String systemPrompt,
-            String userPrompt,
-            String jpegBase64,
-            String thinkingLevel,
-            int maxTokens,
-            boolean jsonMode
+            String systemPrompt, String userPrompt, String jpegBase64,
+            String thinkingLevel, int maxTokens, boolean jsonMode
+    ) {
+        return generateFast(systemPrompt, userPrompt, jpegBase64, thinkingLevel, maxTokens, jsonMode, false);
+    }
+
+    public GeminiReply generateFast(
+            String systemPrompt, String userPrompt, String jpegBase64,
+            String thinkingLevel, int maxTokens, boolean jsonMode, boolean allowLiveWeb
     ) {
         String apiKey = prefs.getGeminiApiKey();
         if (apiKey == null || apiKey.trim().isEmpty()) {
-            return new GeminiReply(false, "", "", 0L, "Gemini API key missing — Profile Vault me key add karo.");
+            return new GeminiReply(false, false, false, "", "", 0L, "Gemini API key missing — Profile Vault me key add karo.", null);
         }
         long startNs = System.nanoTime();
-        List<String> models = buildModelChain(null);
+        boolean useGrounding = allowLiveWeb && !jsonMode && shouldUseLiveWeb(userPrompt, null)
+                && (jpegBase64 == null || jpegBase64.isEmpty());
+        String effectiveSys = (systemPrompt == null ? "" : systemPrompt.trim()) + " " + currentLocalDateContext();
         String lastErr = "No Gemini model responded.";
+        String fallbackCtx = "";
+        JSONArray fallbackSources = new JSONArray();
 
-        for (String model : models) {
+        for (String model : buildModelChain(null)) {
             HttpsURLConnection conn = null;
             try {
-                JSONObject payload = buildPayload(systemPrompt, userPrompt, null, jpegBase64, thinkingLevel, maxTokens, jsonMode);
-                URL url = new URL(BASE + encodeModel(model) + ":generateContent");
-                conn = (HttpsURLConnection) url.openConnection();
+                String promptText = fallbackCtx.isEmpty() ? userPrompt : userPrompt + "\n\n[LIVE WEB SNIPPETS]\n" + fallbackCtx;
+                JSONObject payload = buildPayload(effectiveSys, promptText, null, jpegBase64, thinkingLevel, maxTokens, jsonMode, useGrounding);
+                conn = (HttpsURLConnection) new URL(BASE + encodeModel(model) + ":generateContent").openConnection();
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
                 conn.setReadTimeout(READ_TIMEOUT_MS);
                 conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
                 conn.setRequestProperty("x-goog-api-key", apiKey.trim());
-                conn.setRequestProperty("Connection", "keep-alive");
 
                 byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
                 conn.setFixedLengthStreamingMode(body.length);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(body);
-                }
+                try (OutputStream os = conn.getOutputStream()) { os.write(body); }
 
                 int code = conn.getResponseCode();
                 if (code < 200 || code >= 300) {
-                    lastErr = "HTTP " + code + " on " + model + ": " + readErrorSnippet(conn);
-                    Log.w(TAG, lastErr);
-                    if (code == 401 || (code == 400 && lastErr.contains("API_KEY_INVALID"))) {
-                        return new GeminiReply(false, "", model, 0L, "Gemini API key invalid hai. Vault me check karo.");
+                    String errBody = readErrorSnippet(conn);
+                    lastErr = "HTTP " + code + " on " + model + ": " + errBody;
+                    if (code == 401 || (code == 400 && errBody.contains("API_KEY_INVALID"))) {
+                        return new GeminiReply(false, false, false, "", model, 0L, "Gemini API key invalid hai. Vault me check karo.", null);
+                    }
+                    if (useGrounding && (code == 400 || code == 403 || code == 429)) {
+                        useGrounding = false;
+                        WebFallback fb = fetchLiveWebSnippetFallback(userPrompt);
+                        fallbackCtx = fb.text;
+                        fallbackSources = fb.sources;
+                        continue;
                     }
                     continue;
                 }
 
                 String raw = readStream(conn.getInputStream());
                 String text = extractText(raw).trim();
+                Map<String, String> srcMap = new LinkedHashMap<>();
+                for (int i = 0; i < fallbackSources.length(); i++) {
+                    JSONObject s = fallbackSources.optJSONObject(i);
+                    if (s != null) srcMap.put(s.optString("url"), s.optString("title"));
+                }
+                boolean grounded = collectGroundingSources(raw, srcMap) || !fallbackCtx.isEmpty();
                 if (!text.isEmpty()) {
                     long ms = (System.nanoTime() - startNs) / 1_000_000L;
-                    return new GeminiReply(true, text, model, ms, "");
+                    return new GeminiReply(true, false, grounded, text, model, ms, "", mapToSourceArray(srcMap));
                 }
+            } catch (java.net.UnknownHostException | java.net.SocketTimeoutException | java.net.ConnectException netErr) {
+                return new GeminiReply(false, true, false, "", "", (System.nanoTime() - startNs) / 1_000_000L,
+                        "Internet offline ya slow hai — live reply nahi aa paaya.", null);
             } catch (Throwable t) {
                 lastErr = model + ": " + t.getMessage();
-                Log.w(TAG, "Fast call error: " + lastErr);
             } finally {
                 if (conn != null) conn.disconnect();
             }
         }
-        return new GeminiReply(false, "", "", (System.nanoTime() - startNs) / 1_000_000L, lastErr);
+        return new GeminiReply(false, false, false, "", "", (System.nanoTime() - startNs) / 1_000_000L, lastErr, null);
     }
 
-    /**
-     * Reads & explains the active screen (compact node tree + optional compressed screenshot).
-     */
     public GeminiReply readAndExplainScreen(String question, TalimAccessibilityService.ScreenSnapshot snapshot, String jpegBase64) {
         String userName = prefs.getString(SecurePrefs.K_USER_NAME, "Taleem");
         String q = (question == null || question.trim().isEmpty())
                 ? "Is screen par kya dikh raha hai? Short, clear summary do aur agar koi important button ya alert ho to batao."
                 : question.trim();
         String sys = "You are Talim AI, an ultra-fast Android screen reader assistant for " + userName
-                + ". Answer naturally and concisely (2-4 short sentences unless asked for detail) in the user's language (Hinglish/Hindi/English). "
-                + "Never guess hidden passwords or OTPs.";
+                + ". Answer naturally and concisely (2-4 short sentences) in Hinglish/Hindi/English. Never guess hidden passwords or OTPs.";
         String prompt = "User question: " + q + "\n\nCURRENT SCREEN ELEMENTS:\n"
                 + (snapshot != null ? snapshot.compactText : "(Accessibility tree empty — use attached screenshot if present)");
-        return generateFast(sys, prompt, jpegBase64, "MINIMAL", 420, false);
+        return generateFast(sys, prompt, jpegBase64, "MINIMAL", 420, false, false);
     }
 
-    /**
-     * Asks Gemini to decide the single next Android screen-control action in strict JSON.
-     */
     public GeminiReply decideScreenAction(
-            String goal,
-            TalimAccessibilityService.ScreenSnapshot snapshot,
-            String jpegBase64,
-            List<String> historySteps
+            String goal, TalimAccessibilityService.ScreenSnapshot snapshot, String jpegBase64, List<String> historySteps
     ) {
         String sys = "You are Talim AI Screen Agent controlling an Android phone via AccessibilityService.\n"
                 + "Return ONLY valid JSON with these fields:\n"
-                + "{\"thought\":\"brief reason\",\"action\":\"tap_node|type_node|tap_text|tap_xy|swipe|scroll_down|scroll_up|scroll_left|scroll_right|open_app|back|home|enter|wait|done|ask_user\",\"index\":-1,\"text\":\"\",\"x\":0,\"y\":0,\"x2\":0,\"y2\":0,\"reply\":\"short Hinglish status\"}\n"
+                + "{\"thought\":\"brief reason\",\"action\":\"tap_node|long_click_node|type_node|tap_text|tap_xy|swipe|scroll_down|scroll_up|scroll_left|scroll_right|open_app|back|home|recents|enter|wait|done|ask_user\",\"index\":-1,\"text\":\"\",\"x\":0,\"y\":0,\"x2\":0,\"y2\":0,\"reply\":\"short Hinglish status\"}\n"
                 + "Rules:\n"
-                + "- Prefer tap_node (using [index] from screen list) or type_node (index + text) whenever possible.\n"
-                + "- Use open_app with text like \"youtube\", \"whatsapp\", \"settings\", \"chrome\", \"camera\".\n"
-                + "- For typing a search query, first type_node then next step enter or tap the search button.\n"
-                + "- NEVER blindly confirm payments, UPI transfers, OTP submissions, password entry, or account deletion — return action=\"ask_user\" with a warning in reply.\n"
-                + "- When the goal is accomplished, return action=\"done\" with a short summary in reply.\n"
-                + "- Keep thought & reply very short for maximum speed.";
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("GOAL: ").append(goal).append("\n");
+                + "- Prefer tap_node (using [index]) or type_node (index + text) whenever possible.\n"
+                + "- NEVER confirm payments, UPI, OTP, passwords, or account deletion — return action=\"ask_user\".\n"
+                + "- When complete, return action=\"done\". Keep thought & reply very short.";
+        StringBuilder sb = new StringBuilder("GOAL: ").append(goal).append('\n');
         if (historySteps != null && !historySteps.isEmpty()) {
             sb.append("PREVIOUS STEPS:\n");
             int start = Math.max(0, historySteps.size() - 5);
-            for (int i = start; i < historySteps.size(); i++) {
-                sb.append(i + 1).append(". ").append(historySteps.get(i)).append('\n');
-            }
+            for (int i = start; i < historySteps.size(); i++) sb.append(i + 1).append(". ").append(historySteps.get(i)).append('\n');
         }
-        sb.append("\nLIVE SCREEN:\n");
-        sb.append(snapshot != null ? snapshot.compactText : "(no screen tree)");
-        return generateFast(sys, sb.toString(), jpegBase64, "LOW", 260, true);
+        sb.append("\nLIVE SCREEN:\n").append(snapshot != null ? snapshot.compactText : "(no screen tree)");
+        return generateFast(sys, sb.toString(), jpegBase64, "LOW", 260, true, false);
+    }
+
+    // =========================================================================
+    // LIGHTWEIGHT LIVE WEB FALLBACK (DuckDuckGo Instant Answer + Google News RSS)
+    // =========================================================================
+
+    private static class WebFallback {
+        final String text;
+        final JSONArray sources;
+        WebFallback(String t, JSONArray s) { this.text = t; this.sources = s; }
+    }
+
+    private WebFallback fetchLiveWebSnippetFallback(String query) {
+        StringBuilder sb = new StringBuilder();
+        JSONArray sources = new JSONArray();
+        try {
+            String enc = URLEncoder.encode(query == null ? "" : query.trim(), "UTF-8");
+            // 1. Google News RSS (great for India/world current events, cricket, prices)
+            String rss = fetchSmallHttps("https://news.google.com/rss/search?q=" + enc + "&hl=en-IN&gl=IN&ceid=IN:en", 4500);
+            if (!rss.isEmpty()) {
+                Matcher itemM = Pattern.compile("<item>.*?<title>(.*?)</title>.*?<link>(.*?)</link>.*?</item>", Pattern.DOTALL).matcher(rss);
+                int count = 0;
+                while (itemM.find() && count < 4) {
+                    String title = stripXml(itemM.group(1));
+                    String link = stripXml(itemM.group(2));
+                    if (!title.isEmpty()) {
+                        sb.append("- ").append(title).append('\n');
+                        sources.put(new JSONObject().put("title", title).put("url", link));
+                        count++;
+                    }
+                }
+            }
+            // 2. DuckDuckGo Instant Answer fallback if news returned nothing
+            if (sb.length() == 0) {
+                String ddgRaw = fetchSmallHttps("https://api.duckduckgo.com/?q=" + enc + "&format=json&no_html=1&skip_disambig=1", 4000);
+                if (!ddgRaw.isEmpty()) {
+                    JSONObject d = new JSONObject(ddgRaw);
+                    String abs = d.optString("AbstractText", "").trim();
+                    String absUrl = d.optString("AbstractURL", "").trim();
+                    if (!abs.isEmpty()) {
+                        sb.append(abs).append('\n');
+                        if (!absUrl.isEmpty()) sources.put(new JSONObject().put("title", d.optString("Heading", "Source")).put("url", absUrl));
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Web snippet fallback failed: " + t.getMessage());
+        }
+        return new WebFallback(sb.toString().trim(), sources);
+    }
+
+    private String fetchSmallHttps(String urlStr, int timeoutMs) {
+        HttpsURLConnection conn = null;
+        try {
+            conn = (HttpsURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
+            conn.setRequestProperty("User-Agent", "TalimAI/1.2");
+            if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null && sb.length() < 32000) sb.append(line).append('\n');
+                }
+                return sb.toString();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return "";
+    }
+
+    private static String stripXml(String s) {
+        if (s == null) return "";
+        return s.replaceAll("<!\\[CDATA\\[(.*?)]]>", "$1")
+                .replaceAll("<[^>]+>", "")
+                .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
+                .trim();
     }
 
     private JSONObject buildPayload(
-            String systemPrompt,
-            String userPrompt,
-            JSONArray historyTurns,
-            String jpegBase64,
-            String thinkingLevel,
-            int maxTokens,
-            boolean jsonMode
+            String systemPrompt, String userPrompt, JSONArray historyTurns,
+            String jpegBase64, String thinkingLevel, int maxTokens, boolean jsonMode, boolean useGoogleSearch
     ) throws Exception {
         JSONObject root = new JSONObject();
-
         if (systemPrompt != null && !systemPrompt.trim().isEmpty()) {
-            JSONObject sysObj = new JSONObject();
-            JSONArray sysParts = new JSONArray();
-            sysParts.put(new JSONObject().put("text", systemPrompt.trim()));
-            sysObj.put("parts", sysParts);
-            root.put("systemInstruction", sysObj);
+            root.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", systemPrompt.trim()))));
         }
 
         JSONArray contents = new JSONArray();
@@ -328,43 +495,67 @@ public class GeminiClient {
             for (int i = 0; i < historyTurns.length(); i++) {
                 JSONObject turn = historyTurns.optJSONObject(i);
                 if (turn == null) continue;
-                String role = turn.optString("role", "user");
                 String txt = turn.optString("text", "");
                 if (txt.trim().isEmpty()) continue;
-                String apiRole = role.equals("model") || role.equals("ai") ? "model" : "user";
-                JSONObject c = new JSONObject();
-                c.put("role", apiRole);
-                c.put("parts", new JSONArray().put(new JSONObject().put("text", txt)));
-                contents.put(c);
+                String apiRole = (turn.optString("role", "user").equals("model") || turn.optString("role", "user").equals("ai")) ? "model" : "user";
+                contents.put(new JSONObject().put("role", apiRole).put("parts", new JSONArray().put(new JSONObject().put("text", txt))));
             }
         }
 
         JSONArray userParts = new JSONArray();
         if (jpegBase64 != null && !jpegBase64.isEmpty()) {
-            JSONObject inline = new JSONObject();
-            inline.put("mimeType", "image/jpeg");
-            inline.put("data", jpegBase64);
-            userParts.put(new JSONObject().put("inlineData", inline));
+            userParts.put(new JSONObject().put("inlineData", new JSONObject().put("mimeType", "image/jpeg").put("data", jpegBase64)));
         }
         userParts.put(new JSONObject().put("text", userPrompt == null ? "" : userPrompt));
-
-        JSONObject lastTurn = new JSONObject();
-        lastTurn.put("role", "user");
-        lastTurn.put("parts", userParts);
-        contents.put(lastTurn);
+        contents.put(new JSONObject().put("role", "user").put("parts", userParts));
         root.put("contents", contents);
 
-        // Gemini 3.5+/3.6/3.8/Helium safe generationConfig (no deprecated temperature/topK/topP)
+        if (useGoogleSearch && !jsonMode) {
+            root.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
+        }
+
         JSONObject genCfg = new JSONObject();
         genCfg.put("maxOutputTokens", Math.max(64, maxTokens));
-        if (jsonMode) {
-            genCfg.put("responseMimeType", "application/json");
-        }
+        if (jsonMode) genCfg.put("responseMimeType", "application/json");
         if (thinkingLevel != null && !thinkingLevel.isEmpty()) {
             genCfg.put("thinkingConfig", new JSONObject().put("thinkingLevel", thinkingLevel));
         }
         root.put("generationConfig", genCfg);
         return root;
+    }
+
+    private static boolean collectGroundingSources(String jsonStr, Map<String, String> out) {
+        try {
+            JSONObject obj = new JSONObject(jsonStr);
+            JSONArray cands = obj.optJSONArray("candidates");
+            if (cands == null || cands.length() == 0) return false;
+            JSONObject gm = cands.getJSONObject(0).optJSONObject("groundingMetadata");
+            if (gm == null) return false;
+            boolean found = (gm.optJSONArray("webSearchQueries") != null && gm.optJSONArray("webSearchQueries").length() > 0);
+            JSONArray chunks = gm.optJSONArray("groundingChunks");
+            if (chunks != null) {
+                for (int i = 0; i < chunks.length(); i++) {
+                    JSONObject web = chunks.optJSONObject(i) != null ? chunks.optJSONObject(i).optJSONObject("web") : null;
+                    if (web != null) {
+                        String uri = web.optString("uri", "");
+                        String title = web.optString("title", uri);
+                        if (!uri.isEmpty()) { out.put(uri, title); found = true; }
+                    }
+                }
+            }
+            return found;
+        } catch (Throwable ignored) { return false; }
+    }
+
+    private static JSONArray mapToSourceArray(Map<String, String> map) {
+        JSONArray arr = new JSONArray();
+        int count = 0;
+        for (Map.Entry<String, String> e : map.entrySet()) {
+            if (count >= 5) break;
+            try { arr.put(new JSONObject().put("title", e.getValue()).put("url", e.getKey())); } catch (Exception ignored) {}
+            count++;
+        }
+        return arr;
     }
 
     private static String extractText(String jsonStr) {
@@ -379,21 +570,15 @@ public class GeminiClient {
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < parts.length(); i++) {
                 JSONObject p = parts.optJSONObject(i);
-                if (p == null) continue;
-                // Skip internal thought summaries if returned
-                if (p.optBoolean("thought", false)) continue;
+                if (p == null || p.optBoolean("thought", false)) continue;
                 String t = p.optString("text", "");
                 if (!t.isEmpty()) sb.append(t);
             }
             return sb.toString();
-        } catch (Exception ignored) {
-            return "";
-        }
+        } catch (Exception ignored) { return ""; }
     }
 
-    private static String encodeModel(String model) {
-        return model.replaceAll("[^a-zA-Z0-9._-]", "");
-    }
+    private static String encodeModel(String model) { return model.replaceAll("[^a-zA-Z0-9._-]", ""); }
 
     private static String readErrorSnippet(HttpsURLConnection conn) {
         try {
@@ -401,18 +586,14 @@ public class GeminiClient {
             if (es == null) return "";
             String s = readStream(es);
             return s.length() > 220 ? s.substring(0, 220) : s;
-        } catch (Throwable ignored) {
-            return "";
-        }
+        } catch (Throwable ignored) { return ""; }
     }
 
     private static String readStream(InputStream is) throws Exception {
         StringBuilder sb = new StringBuilder();
         try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
             String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line).append('\n');
-            }
+            while ((line = br.readLine()) != null) sb.append(line).append('\n');
         }
         return sb.toString();
     }

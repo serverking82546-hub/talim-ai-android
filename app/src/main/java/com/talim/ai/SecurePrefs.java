@@ -32,7 +32,11 @@ public class SecurePrefs {
     public static final String K_SUPABASE_URL = "supabase_url";
     public static final String K_SUPABASE_ANON_KEY = "supabase_anon_key";
     public static final String K_SUPABASE_ACCESS_TOKEN = "supabase_access_token";
+    public static final String K_SUPABASE_REFRESH_TOKEN = "supabase_refresh_token";
+    public static final String K_SUPABASE_EXPIRES_AT_MS = "supabase_expires_at_ms";
     public static final String K_SUPABASE_USER_ID = "supabase_user_id";
+    public static final String K_SUPABASE_USER_EMAIL = "supabase_user_email";
+    public static final String K_SUPABASE_PKCE_VERIFIER = "supabase_pkce_verifier";
     public static final String K_SUPABASE_PENDING_QUEUE = "supabase_pending_queue";
     public static final String K_SUPABASE_LAST_SYNC_MS = "supabase_last_sync_ms";
     public static final String K_SUPABASE_LAST_ERROR = "supabase_last_error";
@@ -42,6 +46,7 @@ public class SecurePrefs {
     public static final String K_VOICE_MUTED = "voice_muted";
     public static final String K_VOICE_PACK_URL = "voice_pack_url";
     public static final String K_USE_VISION_SCREEN = "use_vision_screen";
+    public static final String K_WEB_GROUNDING_MODE = "web_grounding_mode"; // auto | on | off
     public static final String K_GITHUB_REPO = "github_repo";
     public static final String K_ORB_ACCENT = "orb_accent_hex";
 
@@ -51,6 +56,17 @@ public class SecurePrefs {
 
     public SecurePrefs(Context context) {
         this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public void clearSupabaseSession() {
+        prefs.edit()
+                .remove(K_SUPABASE_ACCESS_TOKEN)
+                .remove(K_SUPABASE_REFRESH_TOKEN)
+                .remove(K_SUPABASE_EXPIRES_AT_MS)
+                .remove(K_SUPABASE_USER_ID)
+                .remove(K_SUPABASE_USER_EMAIL)
+                .remove(K_SUPABASE_PKCE_VERIFIER)
+                .apply();
     }
 
     public void putSecret(String key, String value) {

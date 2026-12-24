@@ -16,13 +16,16 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Fullscreen hardware-accelerated WebView host for Talim AI with native AndroidBridge,
- * DiagnosticEngine auto re-scan hooks, VoicePackManager, synced playback listener,
- * runtime permissions, and instant Gemini TLS warmup.
+ * Fullscreen hardware-accelerated WebView host for Talim AI v1.2.0:
+ * - Intercepts com.talim.ai://auth/callback for one-time Supabase Google/Gmail OAuth PKCE login.
+ * - Silently refreshes Supabase session tokens across restarts and auto-restores cloud history.
+ * - Relays live playback state & auto re-scan triggers to WebView.
  */
 public class MainActivity extends Activity {
     private static final int REQ_RUNTIME_PERMS = 1001;
@@ -36,6 +39,8 @@ public class MainActivity extends Activity {
     private SupabaseSyncClient supabase;
     private ScreenAgentController agent;
     private DiagnosticEngine diagnostics;
+
+    private Uri pendingOAuthUri;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -55,6 +60,7 @@ public class MainActivity extends Activity {
         diagnostics = new DiagnosticEngine(prefs, device, supabase, voice, voicePack);
 
         gemini.warmUpAsync();
+        captureOAuthIntent(getIntent());
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#0C0608"));
@@ -87,6 +93,13 @@ public class MainActivity extends Activity {
                 }
                 return false;
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                processPendingOAuthIfAny();
+                refreshSessionAndQueueAsync();
+            }
         });
 
         voice.setPlaybackStateListener(stateJson -> runOnUiThread(() -> {
@@ -105,6 +118,63 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (captureOAuthIntent(intent)) {
+            processPendingOAuthIfAny();
+        }
+    }
+
+    private boolean captureOAuthIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return false;
+        Uri uri = intent.getData();
+        if ("com.talim.ai".equalsIgnoreCase(uri.getScheme()) && "auth".equalsIgnoreCase(uri.getHost())) {
+            pendingOAuthUri = uri;
+            return true;
+        }
+        return false;
+    }
+
+    private void processPendingOAuthIfAny() {
+        Uri uri = pendingOAuthUri;
+        if (uri == null) return;
+        pendingOAuthUri = null;
+        new Thread(() -> {
+            JSONObject authRes = supabase.handleOAuthCallback(uri);
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript("if (window.onNativeAuthEvent) window.onNativeAuthEvent(" + authRes.toString() + ");", null);
+                }
+            });
+            if (authRes.optBoolean("ok", false)) {
+                supabase.flushPendingQueue();
+                JSONObject restored = supabase.restoreAllFromCloud();
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript("if (window.onNativeCloudRestored) window.onNativeCloudRestored(" + restored.toString() + ");", null);
+                    }
+                });
+            }
+        }, "TalimOAuthCallback").start();
+    }
+
+    private void refreshSessionAndQueueAsync() {
+        if (!supabase.isConfigured()) return;
+        new Thread(() -> {
+            JSONObject ref = supabase.refreshSessionIfNeeded(false);
+            if (supabase.isConfiguredWithSession()) {
+                supabase.flushPendingQueue();
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript("if (window.onNativeAuthEvent) window.onNativeAuthEvent(" + ref.toString() + ");", null);
+                    }
+                });
+            }
+        }, "TalimBootAuth").start();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         if (webView != null) {
@@ -114,6 +184,7 @@ public class MainActivity extends Activity {
                     null
             );
         }
+        refreshSessionAndQueueAsync();
     }
 
     public void requestRuntimePermissions() {
@@ -125,9 +196,7 @@ public class MainActivity extends Activity {
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.POST_NOTIFICATIONS);
         }
-        if (!needed.isEmpty()) {
-            requestPermissions(needed.toArray(new String[0]), REQ_RUNTIME_PERMS);
-        }
+        if (!needed.isEmpty()) requestPermissions(needed.toArray(new String[0]), REQ_RUNTIME_PERMS);
     }
 
     @Override
@@ -152,10 +221,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (agent != null) agent.stop();
         if (voice != null) voice.release();
-        if (webView != null) {
-            webView.destroy();
-            webView = null;
-        }
+        if (webView != null) { webView.destroy(); webView = null; }
         super.onDestroy();
     }
 }

@@ -11,8 +11,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Autonomous multi-step Android screen-control agent powered by Gemini.
- * Enforces sensitive-screen guard BEFORE every auto-action (OTP, payment, UPI, passwords),
- * uses node-first click/scroll actions, and deterministic app launching with clear errors.
+ * Supports ACTION_CLICK, ACTION_LONG_CLICK, ACTION_SET_TEXT, ACTION_SCROLL_FORWARD/BACKWARD,
+ * performGlobalAction (back/home/recents/notifications), instant openAppDetailed,
+ * and enforces the sensitive-screen guard on OTP, payment/UPI, banking, and password screens.
  */
 public class ScreenAgentController {
     private static final String TAG = "TalimAgent";
@@ -69,7 +70,6 @@ public class ScreenAgentController {
                     }
 
                     TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
-                    // Enforce live sensitive-screen guard BEFORE asking/executing auto-actions
                     if (snap.sensitive && step > 1) {
                         supabase.logAgentStepAsync(goal, step, "guard_pause", snap.sensitiveReason, snap.packageName, "paused");
                         finish(callback, false, "Safety guard paused: " + snap.sensitiveReason + ". Please complete manually.");
@@ -87,7 +87,7 @@ public class ScreenAgentController {
                         return;
                     }
                     if (!reply.ok) {
-                        finish(callback, false, "Gemini error: " + reply.error);
+                        finish(callback, false, reply.offline ? reply.error : "Gemini error: " + reply.error);
                         return;
                     }
 
@@ -119,14 +119,12 @@ public class ScreenAgentController {
                         return;
                     }
 
-                    // Block auto-interaction on sensitive screens even at step 1 (except open_app to leave it)
                     if (snap.sensitive && !action.equals("open_app") && !action.equals("home") && !action.equals("back")) {
                         supabase.logAgentStepAsync(goal, step, "guard_pause", snap.sensitiveReason, snap.packageName, "paused");
                         finish(callback, false, "Safety guard paused: " + snap.sensitiveReason + ". Please complete manually.");
                         return;
                     }
 
-                    // Execute with structured detail
                     String stepNote = statusReply.isEmpty() ? action : statusReply;
                     String outcome = executeStepDetailed(acc, action, idx, textArg, x, y, x2, y2);
                     if (outcome.startsWith("GUARD:")) {
@@ -162,30 +160,32 @@ public class ScreenAgentController {
         switch (action) {
             case "tap_node":
                 r = acc.clickNodeByIndexDetailed(idx);
-                if (r.sensitiveBlocked) return "GUARD: " + r.reason;
-                return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
+                return r.sensitiveBlocked ? ("GUARD: " + r.reason) : ((r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason);
+            case "long_click_node":
+                r = acc.longClickNodeByIndexDetailed(idx);
+                return r.sensitiveBlocked ? ("GUARD: " + r.reason) : ((r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason);
             case "tap_text":
                 r = acc.clickNodeByTextDetailed(text);
-                if (r.sensitiveBlocked) return "GUARD: " + r.reason;
-                return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
+                return r.sensitiveBlocked ? ("GUARD: " + r.reason) : ((r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason);
+            case "long_click_text":
+                r = acc.longClickNodeByTextDetailed(text);
+                return r.sensitiveBlocked ? ("GUARD: " + r.reason) : ((r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason);
             case "tap_xy":
                 return acc.tap(x, y) ? "OK:tap_xy" : "FAIL:tap_xy";
             case "type_node":
                 r = acc.typeIntoNodeDetailed(idx, text);
-                if (r.sensitiveBlocked) return "GUARD: " + r.reason;
-                return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
+                return r.sensitiveBlocked ? ("GUARD: " + r.reason) : ((r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason);
             case "type_text":
                 r = acc.typeIntoFocusedDetailed(text);
-                if (r.sensitiveBlocked) return "GUARD: " + r.reason;
-                return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
+                return r.sensitiveBlocked ? ("GUARD: " + r.reason) : ((r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason);
             case "swipe":
                 return acc.swipe(x, y, x2, y2, 320) ? "OK:swipe" : "FAIL:swipe";
             case "scroll_down":
                 r = acc.scrollNodeOrGestureDetailed("down");
-                return (r.ok ? "OK:" : "FAIL:") + r.method;
+                return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
             case "scroll_up":
                 r = acc.scrollNodeOrGestureDetailed("up");
-                return (r.ok ? "OK:" : "FAIL:") + r.method;
+                return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
             case "scroll_left":
                 r = acc.scrollNodeOrGestureDetailed("left");
                 return (r.ok ? "OK:" : "FAIL:") + r.method;
@@ -198,11 +198,11 @@ public class ScreenAgentController {
                         ? "OK:" + lr.optString("method") + " " + lr.optString("packageName")
                         : "FAIL:" + lr.optString("error");
             case "back":
-                return acc.performGlobal("back") ? "OK:back" : "FAIL:back";
             case "home":
-                return acc.performGlobal("home") ? "OK:home" : "FAIL:home";
             case "recents":
-                return acc.performGlobal("recents") ? "OK:recents" : "FAIL:recents";
+            case "notifications":
+                r = acc.performGlobalDetailed(action);
+                return (r.ok ? "OK:" : "FAIL:") + r.reason;
             case "enter":
                 return acc.pressEnterOnFocused() ? "OK:enter" : "FAIL:enter";
             case "wait":

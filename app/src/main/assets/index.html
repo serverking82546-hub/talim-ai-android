@@ -1021,6 +1021,7 @@
             <input type="password" id="auth-password" class="glass-input" placeholder="••••••••" />
           </div>
           <button class="glass-btn primary" style="width:100%; margin-top:4px;" onclick="handleAuthSubmit()" id="auth-submit-btn">Sign In with Supabase</button>
+          <button class="glass-btn" style="width:100%; margin-top:8px; background:rgba(255,255,255,0.92); color:#111827; font-weight:700;" onclick="handleGoogleSignIn()" id="google-signin-btn">🔵 Continue with Google (Gmail)</button>
           <button class="glass-btn" style="width:100%; margin-top:8px;" onclick="enterAsGuest()">Get Started (Guest Mode)</button>
         </div>
       </div>
@@ -1198,6 +1199,10 @@
         <button class="icon-circle" onclick="goScreen('screen-voice')">🎙️</button>
       </div>
 
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; flex-shrink:0;">
+        <span style="font-size:11px; color:var(--text-secondary);">Real-time weather, news, scores &amp; prices</span>
+        <button class="badge-pill" id="live-web-btn" style="cursor:pointer; color:var(--text-primary);" onclick="cycleWebGroundingMode()">🌐 Live Web: Auto</button>
+      </div>
       <div class="chat-box" id="chat-box"></div>
 
       <div class="glass chat-composer">
@@ -1287,6 +1292,8 @@
         <div class="glass ctrl-tile" onclick="runDeviceAction('scroll_up')"><span class="emoji">⬆️</span><span>Scroll ↑</span></div>
         <div class="glass ctrl-tile" onclick="runDeviceAction('go_back')"><span class="emoji">↩️</span><span>Back</span></div>
         <div class="glass ctrl-tile" onclick="runDeviceAction('go_home')"><span class="emoji">🏠</span><span>Home</span></div>
+        <div class="glass ctrl-tile" onclick="runDeviceAction('recents')"><span class="emoji">🗂️</span><span>Recents</span></div>
+        <div class="glass ctrl-tile" onclick="runDeviceAction('notifications')"><span class="emoji">🔔</span><span>Notifs Shade</span></div>
         <div class="glass ctrl-tile" onclick="runDeviceAction('screenshot')"><span class="emoji">📸</span><span>Screenshot</span></div>
       </div>
 
@@ -1481,6 +1488,11 @@
           <button class="glass-btn primary" style="flex:1; font-size:12.5px;" onclick="syncHistoryToSupabase()">Push History</button>
           <button class="glass-btn" style="flex:1; font-size:12.5px;" onclick="pullHistoryFromSupabase()">Pull History</button>
         </div>
+        <div id="sb-account-email" style="font-size:11.5px; color:var(--text-secondary); margin-bottom:8px;">Not signed in with Google/Gmail.</div>
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="handleGoogleSignIn()">Google Login</button>
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="restoreCloudDataUI()">Restore Cloud</button>
+        </div>
         <div style="display:flex; gap:8px; margin-bottom:8px;">
           <button class="glass-btn" style="flex:1; font-size:12px;" onclick="testSupabaseConnectionUI()">Test Connection</button>
           <button class="glass-btn" style="flex:1; font-size:12px;" onclick="flushSupabaseQueueUI()" id="sb-flush-btn">Sync Queue (0)</button>
@@ -1668,9 +1680,21 @@
         }
         if (res.error) return showToast(res.error.message);
         currentUser = res.data?.user || res.user;
-        if (window.AndroidBridge && window.AndroidBridge.syncSupabaseSession && res.data?.session) {
-          window.AndroidBridge.syncSupabaseSession(res.data.session.access_token || "", currentUser?.id || "");
+        const sess = res.data?.session;
+        if (window.AndroidBridge && sess) {
+          if (window.AndroidBridge.syncSupabaseSessionFull) {
+            window.AndroidBridge.syncSupabaseSessionFull(
+              sess.access_token || "",
+              sess.refresh_token || "",
+              sess.expires_at ? sess.expires_at * 1000 : (Date.now() + 3600000),
+              currentUser?.id || "",
+              currentUser?.email || ""
+            );
+          } else if (window.AndroidBridge.syncSupabaseSession) {
+            window.AndroidBridge.syncSupabaseSession(sess.access_token || "", currentUser?.id || "");
+          }
         }
+        updateAccountEmailUI(currentUser?.email || "");
         showToast("Login successful!");
         await syncFromSupabase();
         goScreen("screen-home");
@@ -1689,12 +1713,121 @@
       showToast("Welcome to Talim AI!");
     }
 
+    function updateAccountEmailUI(email) {
+      const el = document.getElementById("sb-account-email");
+      const sub = document.getElementById("prof-sub");
+      if (email) {
+        if (el) el.textContent = "Signed in: " + email + " (Persistent RLS sync ON)";
+        if (sub) sub.textContent = email;
+      } else {
+        if (el) el.textContent = "Not signed in with Google/Gmail.";
+        if (sub) sub.textContent = "Local + Supabase Sync Ready";
+      }
+    }
+
+    function handleGoogleSignIn() {
+      if (isNativeBridgeLive() && window.AndroidBridge.startGoogleSignIn) {
+        try {
+          const res = JSON.parse(window.AndroidBridge.startGoogleSignIn());
+          if (!res.ok) return showToast(res.error || "Configure Supabase URL & Anon Key in Vault first.");
+          showToast("Opening Google Sign-In in browser...");
+        } catch (e) { showToast("Sign-In error: " + e.message); }
+        return;
+      }
+      if (!supabaseClient) {
+        showToast("Add Supabase URL & Anon Key in Profile Vault first.");
+        return focusVaultField("cfg-sb-url");
+      }
+      supabaseClient.auth.signInWithOAuth({ provider: "google" });
+    }
+
+    function restoreCloudDataUI() {
+      if (isNativeBridgeLive() && window.AndroidBridge.restoreCloudDataAsync) {
+        showToast("Restoring saved history, memories & settings...");
+        window.AndroidBridge.restoreCloudDataAsync();
+      } else if (supabaseClient && currentUser) {
+        syncFromSupabase().then(() => showToast("Cloud data restored!"));
+      } else {
+        showToast("Sign in with Google/Gmail first.");
+      }
+    }
+
+    window.onNativeAuthEvent = function(ev) {
+      if (!ev) return;
+      if (ev.signedOut) {
+        currentUser = null;
+        updateAccountEmailUI("");
+        showToast("Signed out (cloud backup safe!)");
+        return;
+      }
+      const sess = ev.session || (ev.ok && ev.email ? ev : null);
+      if (sess && sess.signedIn) {
+        currentUser = { id: sess.userId, email: sess.email };
+        updateAccountEmailUI(sess.email || "");
+        if (sess.displayName && (!state.profile.name || state.profile.name === "Taleem")) {
+          state.profile.name = sess.displayName;
+        }
+        const badge = document.getElementById("cloud-sync-badge");
+        if (badge) badge.textContent = "Signed In" + (sess.pendingCount ? ` (${sess.pendingCount} queued)` : "");
+        const fBtn = document.getElementById("sb-flush-btn");
+        if (fBtn) fBtn.textContent = `Sync Queue (${sess.pendingCount || 0})`;
+        renderProfile();
+        if (document.getElementById("screen-login")?.classList.contains("active")) {
+          goScreen("screen-home");
+        }
+      } else if (ev.ok === false && ev.error) {
+        showToast(ev.error);
+      }
+    };
+
+    window.onNativeCloudRestored = function(res) {
+      if (!res || !res.ok) {
+        return showToast(res?.error || "Cloud restore failed.");
+      }
+      if (res.session && res.session.email) {
+        currentUser = { id: res.session.userId, email: res.session.email };
+        updateAccountEmailUI(res.session.email);
+      }
+      if (res.profile) {
+        if (res.profile.display_name) state.profile.name = res.profile.display_name;
+        if (res.profile.location) state.profile.location = res.profile.location;
+        if (res.profile.bio) state.profile.bio = res.profile.bio;
+        if (res.profile.theme) state.theme = res.profile.theme;
+        if (res.profile.preferred_model) TALIM_CONFIG.GEMINI_MODEL = res.profile.preferred_model;
+        if (res.profile.web_grounding_mode) {
+          webGroundingMode = res.profile.web_grounding_mode;
+          updateWebGroundingChip();
+        }
+      }
+      if (Array.isArray(res.memories) && res.memories.length) {
+        state.memories = [...new Set([...res.memories.map(m => m.content).filter(Boolean), ...state.memories])];
+      }
+      if (Array.isArray(res.history) && res.history.length) {
+        state.history = [...new Set([...res.history.map(h => h.prompt).filter(Boolean), ...state.history])].slice(0, 20);
+      }
+      if (Array.isArray(res.messages) && res.messages.length) {
+        state.messages = res.messages.map(m => ({
+          role: m.role === "user" ? "user" : "ai",
+          text: m.content,
+          meta: m.model_used ? `${m.latency_ms || 0}ms · ${m.model_used}` : ""
+        }));
+      }
+      saveLocalState();
+      renderAll();
+      pushUserContextToNative();
+      goScreen("screen-home");
+      showToast(`Cloud restored for ${res.session?.email || "your account"} ✓`);
+    };
+
     async function logoutUser() {
-      if (supabaseClient) await supabaseClient.auth.signOut();
-      currentUser = null;
-      if (window.AndroidBridge && window.AndroidBridge.syncSupabaseSession) {
+      if (supabaseClient) { try { await supabaseClient.auth.signOut(); } catch (e) {} }
+      if (isNativeBridgeLive() && window.AndroidBridge.signOutSupabaseAsync) {
+        window.AndroidBridge.signOutSupabaseAsync();
+      } else if (window.AndroidBridge && window.AndroidBridge.syncSupabaseSession) {
         window.AndroidBridge.syncSupabaseSession("", "");
       }
+      currentUser = null;
+      updateAccountEmailUI("");
       goScreen("screen-login");
     }
 
@@ -1702,6 +1835,10 @@
        SUPABASE CLOUD SYNC (Profile & Memory Table)
        ===================================================================== */
     async function syncMemoryToSupabase(text) {
+      if (isNativeBridgeLive() && window.AndroidBridge.saveMemoryCloudAsync) {
+        window.AndroidBridge.saveMemoryCloudAsync(text);
+        return;
+      }
       if (!supabaseClient || !currentUser) return;
       try {
         await supabaseClient.from("talim_memories").insert([{ user_id: currentUser.id, content: text }]);
@@ -1740,21 +1877,30 @@
     }
 
     async function syncProfileToSupabase() {
+      const payload = {
+        display_name: state.profile.name,
+        location: state.profile.location,
+        bio: state.profile.bio || "",
+        theme: state.theme,
+        preferred_model: TALIM_CONFIG.GEMINI_MODEL,
+        voice_gender: typeof voiceGender === "string" ? voiceGender : "male",
+        web_grounding_mode: webGroundingMode || "auto"
+      };
+      if (isNativeBridgeLive() && window.AndroidBridge.saveProfileCloudAsync) {
+        window.AndroidBridge.saveProfileCloudAsync(JSON.stringify(payload));
+        return;
+      }
       if (!supabaseClient || !currentUser) return;
       try {
-        await supabaseClient.from("talim_profiles").upsert({
-          id: currentUser.id,
-          display_name: state.profile.name,
-          location: state.profile.location,
-          bio: state.profile.bio || "",
-          theme: state.theme,
-          preferred_model: TALIM_CONFIG.GEMINI_MODEL,
-          voice_gender: typeof voiceGender === "string" ? voiceGender : "male"
-        });
+        await supabaseClient.from("talim_profiles").upsert({ id: currentUser.id, ...payload });
       } catch (e) { console.warn(e); }
     }
 
     async function syncMessageToSupabase(role, content, modelUsed, latencyMs) {
+      if (isNativeBridgeLive() && window.AndroidBridge.saveMessageCloudAsync) {
+        window.AndroidBridge.saveMessageCloudAsync(role, content, modelUsed || "", latencyMs || 0);
+        return;
+      }
       if (!supabaseClient || !currentUser) return;
       try {
         await supabaseClient.from("talim_messages").insert([{
@@ -1990,6 +2136,32 @@
     }
 
     function runDeviceAction(action) {
+      if (isNativeBridgeLive() && window.AndroidBridge.performScreenActionJson) {
+        const screenMap = {
+          scroll_down: { type: "scroll", direction: "down" },
+          scroll_up: { type: "scroll", direction: "up" },
+          go_back: { type: "back" },
+          go_home: { type: "home" },
+          recents: { type: "recents" },
+          notifications: { type: "notifications" },
+          screenshot: { type: "screenshot" }
+        };
+        if (screenMap[action]) {
+          try {
+            const res = JSON.parse(window.AndroidBridge.performScreenActionJson(JSON.stringify(screenMap[action])));
+            showToast(res.ok ? `✓ ${action} (${res.method || "ok"})` : `⚠️ ${res.reason || res.error || "Blocked"}`);
+          } catch (e) { showToast("Action error: " + e.message); }
+          return;
+        }
+        const appMap = { open_youtube: "youtube", open_whatsapp: "whatsapp", open_camera: "camera" };
+        if (appMap[action] && window.AndroidBridge.openAppDetailedJson) {
+          try {
+            const res = JSON.parse(window.AndroidBridge.openAppDetailedJson(appMap[action]));
+            showToast(res.ok ? `Opening ${res.appLabel || appMap[action]}...` : `⚠️ ${res.error || "Not installed"}`);
+          } catch (e) { showToast("Launch error: " + e.message); }
+          return;
+        }
+      }
       if (callAndroidBridge("executeAction", action)) {
         showToast("Executed: " + action);
         return;
@@ -2345,12 +2517,28 @@
     async function processCommand(text) {
       const q = text.toLowerCase();
       document.getElementById("voice-status").textContent = "Thinking...";
-      addHistory(text);
+      addHistory(text, "voice");
+
+      // Zero-tap native voice app launch (Hindi / Devanagari / Hinglish / English + fuzzy PackageManager match)
+      if (isNativeBridgeLive() && window.AndroidBridge.launchAppByVoiceJson) {
+        try {
+          const lr = JSON.parse(window.AndroidBridge.launchAppByVoiceJson(text));
+          if (lr.isLaunch) {
+            if (lr.ok && lr.followUpGoal) {
+              setTimeout(() => {
+                document.getElementById("agent-goal-input").value = lr.followUpGoal;
+                runScreenAgentGoal();
+              }, 1300);
+            }
+            return replyVoice(lr.spoken || (lr.ok ? "Opening app." : (lr.error || "App not installed.")));
+          }
+        } catch (e) {}
+      }
 
       // Instant device/screen voice commands
-      if (q.includes("youtube")) { runDeviceAction("open_youtube"); return replyVoice("YouTube khol raha hoon."); }
-      if (q.includes("whatsapp")) { runDeviceAction("open_whatsapp"); return replyVoice("WhatsApp khol raha hoon."); }
-      if (q.includes("camera")) { runDeviceAction("open_camera"); return replyVoice("Camera khol raha hoon."); }
+      if (q.includes("youtube") && q.includes("khol")) { runDeviceAction("open_youtube"); return replyVoice("YouTube khol raha hoon."); }
+      if (q.includes("whatsapp") && q.includes("khol")) { runDeviceAction("open_whatsapp"); return replyVoice("WhatsApp khol raha hoon."); }
+      if (q.includes("camera") && (q.includes("khol") || q.includes("chala"))) { runDeviceAction("open_camera"); return replyVoice("Camera khol raha hoon."); }
       if (q.includes("flashlight") || q.includes("torch")) { runDeviceAction("toggle_torch"); return replyVoice("Flashlight toggle kar raha hoon."); }
       if (q.includes("scroll")) { runDeviceAction("scroll_down"); return replyVoice("Screen scroll kar di."); }
       if (q.includes("theme ocean") || q.includes("blue theme")) { applyTheme("ocean"); return replyVoice("Ocean theme laga di hai."); }
@@ -2395,6 +2583,25 @@
     /* =====================================================================
        CHAT + GEMINI API INTEGRATION
        ===================================================================== */
+    let webGroundingMode = "auto"; // auto | on | off
+
+    function updateWebGroundingChip() {
+      const btn = document.getElementById("live-web-btn");
+      if (!btn) return;
+      const lbl = webGroundingMode === "on" ? "ON" : (webGroundingMode === "off" ? "OFF" : "Auto");
+      btn.textContent = "🌐 Live Web: " + lbl;
+    }
+
+    function cycleWebGroundingMode() {
+      webGroundingMode = webGroundingMode === "auto" ? "on" : (webGroundingMode === "on" ? "off" : "auto");
+      updateWebGroundingChip();
+      if (isNativeBridgeLive() && window.AndroidBridge.setWebGroundingMode) {
+        window.AndroidBridge.setWebGroundingMode(webGroundingMode);
+      }
+      showToast("Live Web Grounding: " + webGroundingMode.toUpperCase());
+      syncProfileToSupabase();
+    }
+
     const _pendingNativeStreams = {};
 
     window.onNativeGeminiEvent = function(ev) {
@@ -2404,25 +2611,30 @@
         slot.onChunk(ev.text);
       } else if (ev.type === "done") {
         delete _pendingNativeStreams[ev.id];
-        slot.resolve({ text: ev.text, model: ev.model, latencyMs: ev.latencyMs });
+        slot.resolve({
+          text: ev.text, model: ev.model, latencyMs: ev.latencyMs,
+          grounded: !!ev.grounded, sources: ev.sources || []
+        });
       } else if (ev.type === "error") {
         delete _pendingNativeStreams[ev.id];
-        slot.reject(new Error(ev.error || "Gemini error"));
+        slot.resolve({
+          text: ev.error || "Gemini error", model: "", latencyMs: 0,
+          offline: !!ev.offline, grounded: false, sources: []
+        });
       }
     };
 
     async function askTalimAI(prompt, onChunk, includeScreen = false) {
-      // Fastest path inside APK: native OkHttp/TLS-warmed SSE stream
-      if (window.AndroidBridge && window.AndroidBridge.askGeminiStream) {
+      if (window.AndroidBridge && (window.AndroidBridge.askGeminiStreamWithMode || window.AndroidBridge.askGeminiStream)) {
         const reqId = "g_" + Date.now() + "_" + Math.floor(Math.random() * 9999);
         const recent = (state.messages || []).slice(-6).filter(m => m.text && !m._streaming);
         return new Promise((resolve) => {
-          _pendingNativeStreams[reqId] = {
-            onChunk,
-            resolve: (res) => resolve(res),
-            reject: (err) => resolve({ text: err.message, model: "", latencyMs: 0 })
-          };
-          window.AndroidBridge.askGeminiStream(reqId, prompt, JSON.stringify(recent), !!includeScreen);
+          _pendingNativeStreams[reqId] = { onChunk, resolve };
+          if (window.AndroidBridge.askGeminiStreamWithMode) {
+            window.AndroidBridge.askGeminiStreamWithMode(reqId, prompt, JSON.stringify(recent), !!includeScreen, webGroundingMode);
+          } else {
+            window.AndroidBridge.askGeminiStream(reqId, prompt, JSON.stringify(recent), !!includeScreen);
+          }
         });
       }
 
@@ -2499,10 +2711,13 @@
 
       aiMsg.text = res.text || String(res);
       aiMsg._streaming = false;
-      aiMsg.meta = res.model ? `${res.latencyMs || 0}ms · ${res.model}` : "";
+      aiMsg.sources = res.sources || [];
+      aiMsg.meta = res.model
+        ? `${res.latencyMs || 0}ms · ${res.model}${res.grounded ? " · 🌐 Live" : ""}`
+        : (res.offline ? "Offline — check internet" : "");
       saveLocalState();
       renderChat();
-      syncMessageToSupabase("ai", aiMsg.text, res.model, res.latencyMs);
+      if (!res.offline) syncMessageToSupabase("ai", aiMsg.text, res.model, res.latencyMs);
     }
 
     function useHistoryItem(idx) {
@@ -2514,17 +2729,28 @@
     function renderChat() {
       const box = document.getElementById("chat-box");
       box.innerHTML = state.messages.map(m => {
-        const meta = m.meta ? `<div style="font-size:10px; opacity:0.65; margin-top:4px;">${esc(m.meta)}</div>` : "";
-        return `<div class="msg ${m.role === 'user' ? 'user' : 'ai'}">${esc(m.text)}${meta}</div>`;
+        const meta = m.meta ? `<div style="font-size:10px; opacity:0.7; margin-top:4px;">${esc(m.meta)}</div>` : "";
+        const srcs = (Array.isArray(m.sources) && m.sources.length)
+          ? `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">` + m.sources.slice(0, 4).map(s => {
+              const u = String(s.url || "");
+              const safeUrl = /^https?:\/\//i.test(u) ? u : "";
+              if (!safeUrl) return "";
+              return `<a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:10px; padding:2px 7px; border-radius:99px; background:rgba(255,255,255,0.12); color:var(--text-primary); text-decoration:none; border:1px solid var(--glass-border);">🔗 ${esc((s.title || "Source").slice(0, 26))}</a>`;
+            }).join("") + `</div>`
+          : "";
+        return `<div class="msg ${m.role === 'user' ? 'user' : 'ai'}">${esc(m.text)}${srcs}${meta}</div>`;
       }).join("");
       box.scrollTop = box.scrollHeight;
     }
 
-    function addHistory(text) {
+    function addHistory(text, source = "app") {
       state.history.unshift(text);
-      state.history = state.history.slice(0, 8);
+      state.history = state.history.slice(0, 15);
       saveLocalState();
       renderHistory();
+      if (isNativeBridgeLive() && window.AndroidBridge.saveHistoryCloudAsync) {
+        window.AndroidBridge.saveHistoryCloudAsync(text, source);
+      }
     }
 
     function clearHistory() {
@@ -2602,10 +2828,8 @@
       if (!rEl || !cEl) return;
       const r = screen?.reading || { ready: false, status: "N/A", reason: "Requires Android APK" };
       const c = screen?.control || { ready: false, status: "N/A", reason: "Requires Android APK" };
-      rEl.textContent = (r.ready ? "✅ " : "⚠️ ") + r.status;
-      rEl.title = r.reason || "";
-      cEl.textContent = (c.ready ? "✅ " : "⚠️ ") + c.status;
-      cEl.title = c.reason || "";
+      rEl.innerHTML = `${r.ready ? "✅" : "⚠️"} ${esc(r.status)}<div style="font-weight:400; font-size:10px; opacity:0.78; margin-top:2px;">${esc(r.reason || "")}</div>`;
+      cEl.innerHTML = `${c.ready ? "✅" : "⚠️"} ${esc(c.status)}<div style="font-weight:400; font-size:10px; opacity:0.78; margin-top:2px;">${esc(c.reason || "")}</div>`;
     }
 
     function renderDiagnosticsReport(report, speak = false, showToastMsg = true) {
@@ -3067,6 +3291,12 @@
         if (vpUrlEl && defs.voicePackUrl) vpUrlEl.value = defs.voicePackUrl;
         const fBtn = document.getElementById("sb-flush-btn");
         if (fBtn) fBtn.textContent = `Sync Queue (${defs.pendingSyncCount || 0})`;
+        if (defs.webGroundingMode) { webGroundingMode = defs.webGroundingMode; updateWebGroundingChip(); }
+        if (defs.authSession && defs.authSession.signedIn) {
+          currentUser = { id: defs.authSession.userId, email: defs.authSession.email };
+          updateAccountEmailUI(defs.authSession.email || "");
+          goScreen("screen-home");
+        }
       } catch (e) {}
       setTimeout(() => runSelfScan({ verifyNetwork: false, silent: true }), 450);
     }

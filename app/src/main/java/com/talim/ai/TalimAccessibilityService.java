@@ -6,12 +6,14 @@ import android.accessibilityservice.GestureDescription;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.util.Base64;
 import android.util.DisplayMetrics;
@@ -38,17 +40,19 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Full-capability Android AccessibilityService providing:
- * 1. Compact, indexed screen-reading of any active app (with password masking).
- * 2. Separate Screen Reading vs Screen Control readiness diagnostics.
- * 3. Multimodal screenshot capture on Android 11+ (API 30+).
- * 4. Real node click (ACTION_CLICK -> gesture fallback), scroll (ACTION_SCROLL -> swipe fallback),
- *    text input (ACTION_SET_TEXT -> paste fallback, password fields blocked), and global actions.
- * 5. Sensitive-screen guard pausing auto-actions on OTP, payment/UPI, banking, and password screens.
+ * Hardened Android AccessibilityService for reliable Read -> Act screen control:
+ * - Clears live instance cleanly in both onUnbind() and onDestroy().
+ * - Uses getTargetApplicationRoots() across all non-system/non-overlay windows so node actions
+ *   execute on the real foreground app even when triggered from the Floating Orb.
+ * - Executes real AccessibilityNodeInfo actions first: ACTION_CLICK, ACTION_LONG_CLICK,
+ *   ACTION_SET_TEXT (with ACTION_PASTE fallback), ACTION_SCROLL_FORWARD / ACTION_SCROLL_BACKWARD,
+ *   and falls back to deadlock-free HandlerThread dispatchGesture strokes when needed.
+ * - Wires performGlobalAction() for BACK, HOME, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, SCREENSHOT, LOCK.
+ * - Enforces sensitive-screen guard on OTP, payment/UPI, banking apps, and password fields.
  */
 public class TalimAccessibilityService extends AccessibilityService {
     private static final String TAG = "TalimAccessibility";
-    private static final int MAX_NODES = 120;
+    private static final int MAX_NODES = 180;
     private static final int MAX_TEXT_LEN = 120;
 
     private static final String[] SENSITIVE_PACKAGES = {
@@ -70,6 +74,8 @@ public class TalimAccessibilityService extends AccessibilityService {
     private static volatile String lastClass = "";
     private static volatile long lastUpdateMs = 0L;
 
+    private HandlerThread gestureThread;
+    private Handler gestureHandler;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
     private volatile List<ScreenElement> lastSnapshot = Collections.emptyList();
@@ -82,6 +88,7 @@ public class TalimAccessibilityService extends AccessibilityService {
         public final String className;
         public final String packageName;
         public final boolean clickable;
+        public final boolean longClickable;
         public final boolean editable;
         public final boolean scrollable;
         public final boolean checked;
@@ -90,8 +97,8 @@ public class TalimAccessibilityService extends AccessibilityService {
 
         public ScreenElement(
                 int index, String text, String contentDesc, String viewId, String className,
-                String packageName, boolean clickable, boolean editable, boolean scrollable,
-                boolean checked, boolean isPassword, Rect bounds
+                String packageName, boolean clickable, boolean longClickable, boolean editable,
+                boolean scrollable, boolean checked, boolean isPassword, Rect bounds
         ) {
             this.index = index;
             this.text = text;
@@ -100,6 +107,7 @@ public class TalimAccessibilityService extends AccessibilityService {
             this.className = className;
             this.packageName = packageName;
             this.clickable = clickable;
+            this.longClickable = longClickable;
             this.editable = editable;
             this.scrollable = scrollable;
             this.checked = checked;
@@ -139,7 +147,9 @@ public class TalimAccessibilityService extends AccessibilityService {
                 obj.put("c", shortClass());
                 obj.put("x", centerX());
                 obj.put("y", centerY());
-                String flags = (clickable ? "K" : "") + (editable ? "E" : "") + (scrollable ? "S" : "") + (checked ? "C" : "") + (isPassword ? "P" : "");
+                String flags = (clickable ? "K" : "") + (longClickable ? "L" : "")
+                        + (editable ? "E" : "") + (scrollable ? "S" : "")
+                        + (checked ? "C" : "") + (isPassword ? "P" : "");
                 if (!flags.isEmpty()) obj.put("f", flags);
             } catch (Exception ignored) {}
             return obj;
@@ -188,7 +198,6 @@ public class TalimAccessibilityService extends AccessibilityService {
     public static class SensitiveCheck {
         public final boolean sensitive;
         public final String reason;
-
         public SensitiveCheck(boolean sensitive, String reason) {
             this.sensitive = sensitive;
             this.reason = reason == null ? "" : reason;
@@ -221,14 +230,36 @@ public class TalimAccessibilityService extends AccessibilityService {
         }
     }
 
-    public static TalimAccessibilityService getInstance() { return instance; }
-    public static boolean isRunning() { return instance != null; }
+    public static TalimAccessibilityService getInstance() {
+        TalimAccessibilityService s = instance;
+        if (s == null) return null;
+        try {
+            if (s.getServiceInfo() == null) return null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+        return s;
+    }
+
+    public static boolean isRunning() {
+        return getInstance() != null;
+    }
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        gestureThread = new HandlerThread("TalimGestureThread");
+        gestureThread.start();
+        gestureHandler = new Handler(gestureThread.getLooper());
         instance = this;
         Log.i(TAG, "TalimAccessibilityService connected (live)");
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        if (instance == this) instance = null;
+        Log.w(TAG, "TalimAccessibilityService unbound");
+        return super.onUnbind(intent);
     }
 
     @Override
@@ -250,44 +281,84 @@ public class TalimAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
-        super.onDestroy();
         if (instance == this) instance = null;
+        if (gestureThread != null) {
+            try { gestureThread.quitSafely(); } catch (Throwable ignored) {}
+            gestureThread = null;
+        }
         bgExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     public boolean hasCapability(int capFlag) {
-        AccessibilityServiceInfo info = getServiceInfo();
-        return info != null && (info.getCapabilities() & capFlag) != 0;
+        try {
+            AccessibilityServiceInfo info = getServiceInfo();
+            return info != null && (info.getCapabilities() & capFlag) != 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /**
-     * Separate live readiness report for Screen Reading vs Screen Control,
-     * explaining exact failure reasons when reading works but control is blocked/paused.
+     * Returns all candidate interactive application root nodes, prioritizing non-Talim app
+     * windows so actions fired from Floating Orb hit the real target app underneath!
      */
+    private List<AccessibilityNodeInfo> getTargetApplicationRoots(boolean includeOwnApp) {
+        List<AccessibilityNodeInfo> foreignRoots = new ArrayList<>();
+        List<AccessibilityNodeInfo> ownRoots = new ArrayList<>();
+        String myPkg = getPackageName();
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null && !windows.isEmpty()) {
+                for (AccessibilityWindowInfo win : windows) {
+                    if (win == null) continue;
+                    int type = win.getType();
+                    if (type == AccessibilityWindowInfo.TYPE_SYSTEM
+                            || type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) {
+                        continue;
+                    }
+                    AccessibilityNodeInfo r = win.getRoot();
+                    if (r == null) continue;
+                    String pkg = r.getPackageName() != null ? r.getPackageName().toString() : "";
+                    if (myPkg.equals(pkg)) ownRoots.add(r);
+                    else foreignRoots.add(r);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "getWindows error: " + t.getMessage());
+        }
+
+        if (!foreignRoots.isEmpty()) return foreignRoots;
+        if (includeOwnApp && !ownRoots.isEmpty()) return ownRoots;
+
+        AccessibilityNodeInfo active = getRootInActiveWindow();
+        if (active != null) {
+            String pkg = active.getPackageName() != null ? active.getPackageName().toString() : "";
+            if (includeOwnApp || !myPkg.equals(pkg)) {
+                List<AccessibilityNodeInfo> single = new ArrayList<>();
+                single.add(active);
+                return single;
+            }
+        }
+        return ownRoots;
+    }
+
     public static JSONObject getCapabilitiesReport(DeviceController device) {
         JSONObject root = new JSONObject();
         JSONObject reading = new JSONObject();
         JSONObject control = new JSONObject();
         try {
             boolean enabledInSettings = device != null && device.isAccessibilityEnabledInSettings();
-            TalimAccessibilityService svc = instance;
+            TalimAccessibilityService svc = getInstance();
             if (svc == null) {
                 String why = enabledInSettings
-                        ? "Enabled in Settings, but service instance is not connected yet (toggle OFF/ON or allow restricted settings)."
+                        ? "Enabled in Settings, but live AccessibilityService instance is NOT bound (toggle OFF/ON or allow restricted settings)."
                         : "Accessibility service is turned OFF in Android Settings.";
-                reading.put("ready", false);
-                reading.put("status", enabledInSettings ? "Disconnected" : "OFF");
-                reading.put("reason", why);
-                control.put("ready", false);
-                control.put("status", enabledInSettings ? "Disconnected" : "OFF");
-                control.put("reason", why);
-                root.put("enabledInSettings", enabledInSettings);
-                root.put("serviceConnected", false);
-                root.put("sensitive", false);
-                root.put("sensitiveReason", "");
-                root.put("reading", reading);
-                root.put("control", control);
-                return root;
+                reading.put("ready", false).put("status", enabledInSettings ? "Disconnected" : "OFF").put("reason", why);
+                control.put("ready", false).put("status", enabledInSettings ? "Disconnected" : "OFF").put("reason", why);
+                return root.put("enabledInSettings", enabledInSettings).put("serviceConnected", false)
+                        .put("sensitive", false).put("sensitiveReason", "")
+                        .put("reading", reading).put("control", control);
             }
 
             boolean canRead = svc.hasCapability(AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT);
@@ -296,54 +367,46 @@ public class TalimAccessibilityService extends AccessibilityService {
                     && svc.hasCapability(AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT);
 
             ScreenSnapshot snap = svc.captureScreenSnapshot();
+            boolean inSelf = svc.getPackageName().equals(snap.packageName);
+
             if (!canRead) {
-                reading.put("ready", false);
-                reading.put("status", "Blocked");
-                reading.put("reason", "CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT not granted.");
+                reading.put("ready", false).put("status", "Blocked")
+                        .put("reason", "CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT missing.");
             } else if (snap.elements.isEmpty()) {
-                reading.put("ready", false);
-                reading.put("status", "Empty Window");
-                reading.put("reason", "Active window returned 0 nodes (DRM/protected screen or lock screen).");
+                reading.put("ready", false).put("status", "Empty Window")
+                        .put("reason", "Active window returned 0 nodes (DRM/protected or lock screen).");
             } else {
-                reading.put("ready", true);
-                reading.put("status", "Ready");
-                reading.put("reason", "Live window readable (" + snap.elements.size() + " elements in " + snap.packageName + ")");
+                reading.put("ready", true).put("status", "Ready")
+                        .put("reason", "Live window readable (" + snap.elements.size() + " nodes in " + snap.packageName + ")");
             }
 
             if (!canGestures) {
-                control.put("ready", false);
-                control.put("status", "Blocked");
-                control.put("reason", "Gesture capability missing — re-enable Accessibility service.");
+                control.put("ready", false).put("status", "Blocked")
+                        .put("reason", "Gesture capability missing — disable & re-enable Talim AI in Accessibility Settings.");
             } else if (snap.sensitive) {
-                control.put("ready", false);
-                control.put("status", "Paused (Guard)");
-                control.put("reason", "Sensitive screen guard active: " + snap.sensitiveReason);
+                control.put("ready", false).put("status", "Paused (Guard)")
+                        .put("reason", "Sensitive screen guard active: " + snap.sensitiveReason);
             } else if (snap.elements.isEmpty()) {
-                control.put("ready", false);
-                control.put("status", "Limited");
-                control.put("reason", "Screen tree empty (protected window); global actions still work.");
+                control.put("ready", false).put("status", "Limited")
+                        .put("reason", "Protected/empty window — global actions (Home/Back/Recents) still work.");
             } else {
-                control.put("ready", true);
-                control.put("status", "Ready");
-                control.put("reason", "Node clicks, scroll, typing & gestures active" + (canShot ? " + Screenshot" : ""));
+                String note = inSelf
+                        ? "Live & ready (currently viewing Talim AI — use Floating Orb to control other apps)"
+                        : "ACTION_CLICK/LONG_CLICK/SET_TEXT/SCROLL + Gestures live" + (canShot ? " + Screenshot" : "");
+                control.put("ready", true).put("status", "Ready").put("reason", note);
             }
 
-            root.put("enabledInSettings", true);
-            root.put("serviceConnected", true);
-            root.put("activePackage", snap.packageName);
-            root.put("elementCount", snap.elements.size());
-            root.put("screenshotCapable", canShot);
-            root.put("sensitive", snap.sensitive);
-            root.put("sensitiveReason", snap.sensitiveReason);
-            root.put("reading", reading);
-            root.put("control", control);
+            root.put("enabledInSettings", true).put("serviceConnected", true)
+                    .put("activePackage", snap.packageName).put("elementCount", snap.elements.size())
+                    .put("screenshotCapable", canShot).put("canGestures", canGestures)
+                    .put("inOwnApp", inSelf)
+                    .put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
+                    .put("reading", reading).put("control", control);
         } catch (Throwable t) {
             try {
-                reading.put("ready", false); reading.put("status", "Error"); reading.put("reason", t.getMessage());
-                control.put("ready", false); control.put("status", "Error"); control.put("reason", t.getMessage());
-                root.put("serviceConnected", false);
-                root.put("reading", reading);
-                root.put("control", control);
+                reading.put("ready", false).put("status", "Error").put("reason", t.getMessage());
+                control.put("ready", false).put("status", "Error").put("reason", t.getMessage());
+                root.put("serviceConnected", false).put("reading", reading).put("control", control);
             } catch (Exception ignored) {}
         }
         return root;
@@ -352,56 +415,23 @@ public class TalimAccessibilityService extends AccessibilityService {
     public DisplayMetrics getRealDisplayMetrics() {
         DisplayMetrics dm = new DisplayMetrics();
         WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-        if (wm != null) {
-            wm.getDefaultDisplay().getRealMetrics(dm);
-        } else {
-            dm.widthPixels = 1080;
-            dm.heightPixels = 2400;
-        }
+        if (wm != null) wm.getDefaultDisplay().getRealMetrics(dm);
+        else { dm.widthPixels = 1080; dm.heightPixels = 2400; }
         return dm;
     }
 
-    /**
-     * Reads the active screen (plus dialogs/sheets) into a compact indexed map with password masking
-     * and live sensitive-screen guard classification.
-     */
     public ScreenSnapshot captureScreenSnapshot() {
         DisplayMetrics dm = getRealDisplayMetrics();
         List<ScreenElement> elements = new ArrayList<>();
         String activePkg = lastPackage;
 
-        List<AccessibilityNodeInfo> roots = new ArrayList<>();
-        try {
-            List<AccessibilityWindowInfo> windows = getWindows();
-            if (windows != null && !windows.isEmpty()) {
-                for (AccessibilityWindowInfo win : windows) {
-                    if (win == null) continue;
-                    int type = win.getType();
-                    if (type == AccessibilityWindowInfo.TYPE_SYSTEM) continue;
-                    AccessibilityNodeInfo r = win.getRoot();
-                    if (r == null) continue;
-                    String pkg = r.getPackageName() != null ? r.getPackageName().toString() : "";
-                    if (pkg.equals(getPackageName()) && windows.size() > 1 && type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) {
-                        continue;
-                    }
-                    if (win.isActive() && !pkg.isEmpty()) activePkg = pkg;
-                    roots.add(r);
-                }
+        List<AccessibilityNodeInfo> roots = getTargetApplicationRoots(true);
+        for (AccessibilityNodeInfo r : roots) {
+            if (r.getPackageName() != null) {
+                String p = r.getPackageName().toString();
+                if (!p.equals(getPackageName()) || activePkg.isEmpty()) activePkg = p;
             }
-        } catch (Throwable t) {
-            Log.w(TAG, "getWindows fallback: " + t.getMessage());
-        }
-
-        if (roots.isEmpty()) {
-            AccessibilityNodeInfo active = getRootInActiveWindow();
-            if (active != null) {
-                if (active.getPackageName() != null) activePkg = active.getPackageName().toString();
-                roots.add(active);
-            }
-        }
-
-        for (AccessibilityNodeInfo root : roots) {
-            traverseNode(root, elements, dm.widthPixels, dm.heightPixels, 0);
+            traverseNode(r, elements, dm.widthPixels, dm.heightPixels, 0);
             if (elements.size() >= MAX_NODES) break;
         }
 
@@ -417,11 +447,9 @@ public class TalimAccessibilityService extends AccessibilityService {
             sb.append('[').append(el.index).append("] ").append(el.shortClass());
             String label = el.bestLabel();
             if (!label.isEmpty()) sb.append(" \"").append(label.replace('\n', ' ')).append('"');
-            String flags = (el.clickable ? " click" : "")
-                    + (el.editable ? " input" : "")
-                    + (el.scrollable ? " scroll" : "")
-                    + (el.checked ? " checked" : "")
-                    + (el.isPassword ? " password" : "");
+            String flags = (el.clickable ? " click" : "") + (el.longClickable ? " longclick" : "")
+                    + (el.editable ? " input" : "") + (el.scrollable ? " scroll" : "")
+                    + (el.checked ? " checked" : "") + (el.isPassword ? " password" : "");
             if (!flags.isEmpty()) sb.append(" {").append(flags.trim()).append('}');
             sb.append(" @(").append(el.centerX()).append(',').append(el.centerY()).append(")\n");
         }
@@ -436,9 +464,7 @@ public class TalimAccessibilityService extends AccessibilityService {
     public static SensitiveCheck detectSensitiveScreen(String pkg, List<ScreenElement> elements) {
         String p = pkg == null ? "" : pkg.toLowerCase(Locale.ROOT);
         for (String sp : SENSITIVE_PACKAGES) {
-            if (p.contains(sp)) {
-                return new SensitiveCheck(true, "Payment/Banking app detected (" + pkg + ")");
-            }
+            if (p.contains(sp)) return new SensitiveCheck(true, "Payment/Banking app detected (" + pkg + ")");
         }
         boolean hasPassword = false;
         StringBuilder corpus = new StringBuilder();
@@ -452,9 +478,7 @@ public class TalimAccessibilityService extends AccessibilityService {
         if (hasPassword) return new SensitiveCheck(true, "Password input field visible on screen");
         String textAll = corpus.toString();
         for (String kw : SENSITIVE_TEXT_HINTS) {
-            if (textAll.contains(kw)) {
-                return new SensitiveCheck(true, "Sensitive prompt detected (\"" + kw + "\")");
-            }
+            if (textAll.contains(kw)) return new SensitiveCheck(true, "Sensitive prompt detected (\"" + kw + "\")");
         }
         return new SensitiveCheck(false, "");
     }
@@ -478,14 +502,15 @@ public class TalimAccessibilityService extends AccessibilityService {
         String pkg = node.getPackageName() != null ? node.getPackageName().toString() : "";
 
         boolean clickable = node.isClickable() || node.isCheckable();
+        boolean longClickable = node.isLongClickable();
         boolean editable = node.isEditable();
         boolean scrollable = node.isScrollable();
         boolean checked = node.isChecked();
 
-        if (onScreen && (!text.isEmpty() || !desc.isEmpty() || clickable || editable || scrollable || isPass)) {
+        if (onScreen && (!text.isEmpty() || !desc.isEmpty() || clickable || longClickable || editable || scrollable || isPass)) {
             out.add(new ScreenElement(
                     out.size(), text, desc, vid, cls, pkg,
-                    clickable, editable, scrollable, checked, isPass, bounds
+                    clickable, longClickable, editable, scrollable, checked, isPass, bounds
             ));
         }
 
@@ -541,10 +566,8 @@ public class TalimAccessibilityService extends AccessibilityService {
                         latch.countDown();
                     }
                 }
-
-                @Override
-                public void onFailure(int errorCode) {
-                    Log.w(TAG, "takeScreenshot failed with code=" + errorCode);
+                @Override public void onFailure(int errorCode) {
+                    Log.w(TAG, "takeScreenshot failed code=" + errorCode);
                     latch.countDown();
                 }
             });
@@ -556,7 +579,7 @@ public class TalimAccessibilityService extends AccessibilityService {
     }
 
     // =========================================================================
-    // NODE ACTIONS (PRIMARY) + GESTURES (FALLBACK)
+    // FULL REAL NODE ACTIONS (PRIMARY) + DEADLOCK-FREE GESTURES (FALLBACK)
     // =========================================================================
 
     public ActionResult clickNodeByIndexDetailed(int index) {
@@ -565,86 +588,139 @@ public class TalimAccessibilityService extends AccessibilityService {
             return new ActionResult(false, "none", "Node index " + index + " out of range (size=" + snap.size() + ")", false);
         }
         ScreenElement el = snap.get(index);
-        if (el.isPassword) {
-            return new ActionResult(false, "guard", "Blocked tap on password field", true);
-        }
-        // Try real ACTION_CLICK on matching AccessibilityNodeInfo first
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root != null) {
-            AccessibilityNodeInfo node = findNodeByBoundsAndLabel(root, el.bounds, el.bestLabel());
-            if (tryPerformClickUpwards(node)) {
-                return new ActionResult(true, "ACTION_CLICK", "Clicked node [" + index + "] " + el.bestLabel(), false);
+        if (el.isPassword) return new ActionResult(false, "guard", "Blocked tap on password field", true);
+
+        for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
+            AccessibilityNodeInfo node = findBestMatchingNode(root, el);
+            if (node != null && tryPerformActionUpwards(node, AccessibilityNodeInfo.ACTION_CLICK, true)) {
+                return new ActionResult(true, "ACTION_CLICK", "Clicked [" + index + "] " + el.bestLabel(), false);
             }
         }
+        if (!hasCapability(AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES)) {
+            return new ActionResult(false, "blocked", "ACTION_CLICK unsupported on node and gesture capability missing.", false);
+        }
         boolean tapped = tap(el.centerX(), el.centerY());
-        return new ActionResult(tapped, "dispatchGesture", tapped ? "Tapped @(" + el.centerX() + "," + el.centerY() + ")" : "Gesture cancelled", false);
+        return new ActionResult(tapped, "dispatchGesture",
+                tapped ? "Tapped @(" + el.centerX() + "," + el.centerY() + ")" : "Gesture dispatch cancelled by OS", false);
+    }
+
+    public ActionResult longClickNodeByIndexDetailed(int index) {
+        List<ScreenElement> snap = lastSnapshot;
+        if (index < 0 || index >= snap.size()) {
+            return new ActionResult(false, "none", "Node index " + index + " out of range (size=" + snap.size() + ")", false);
+        }
+        ScreenElement el = snap.get(index);
+        if (el.isPassword) return new ActionResult(false, "guard", "Blocked long-press on password field", true);
+
+        for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
+            AccessibilityNodeInfo node = findBestMatchingNode(root, el);
+            if (node != null && tryPerformActionUpwards(node, AccessibilityNodeInfo.ACTION_LONG_CLICK, false)) {
+                return new ActionResult(true, "ACTION_LONG_CLICK", "Long-clicked [" + index + "] " + el.bestLabel(), false);
+            }
+        }
+        if (!hasCapability(AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES)) {
+            return new ActionResult(false, "blocked", "ACTION_LONG_CLICK unsupported and gesture capability missing.", false);
+        }
+        boolean ok = longPress(el.centerX(), el.centerY(), 680);
+        return new ActionResult(ok, "dispatchGesture",
+                ok ? "Long-pressed @(" + el.centerX() + "," + el.centerY() + ")" : "Long-press gesture cancelled by OS", false);
     }
 
     public ActionResult clickNodeByTextDetailed(String query) {
-        if (query == null || query.trim().isEmpty()) {
-            return new ActionResult(false, "none", "Empty click query", false);
-        }
-        String q = query.trim().toLowerCase(Locale.ROOT);
-        ScreenSnapshot snap = captureScreenSnapshot();
-        ScreenElement exact = null, partial = null;
-        for (ScreenElement el : snap.elements) {
-            String t = el.text.toLowerCase(Locale.ROOT);
-            String d = el.contentDesc.toLowerCase(Locale.ROOT);
-            if (t.equals(q) || d.equals(q)) { exact = el; break; }
-            if (partial == null && (t.contains(q) || d.contains(q))) partial = el;
-        }
-        ScreenElement target = exact != null ? exact : partial;
+        ScreenElement target = findElementByQuery(query);
         if (target == null) {
             return new ActionResult(false, "none", "Element '" + query + "' not found on screen", false);
         }
         return clickNodeByIndexDetailed(target.index);
     }
 
-    private AccessibilityNodeInfo findNodeByBoundsAndLabel(AccessibilityNodeInfo node, Rect targetBounds, String label) {
+    public ActionResult longClickNodeByTextDetailed(String query) {
+        ScreenElement target = findElementByQuery(query);
+        if (target == null) {
+            return new ActionResult(false, "none", "Element '" + query + "' not found on screen", false);
+        }
+        return longClickNodeByIndexDetailed(target.index);
+    }
+
+    private ScreenElement findElementByQuery(String query) {
+        if (query == null || query.trim().isEmpty()) return null;
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        ScreenSnapshot snap = captureScreenSnapshot();
+        ScreenElement partial = null;
+        for (ScreenElement el : snap.elements) {
+            String t = el.text.toLowerCase(Locale.ROOT);
+            String d = el.contentDesc.toLowerCase(Locale.ROOT);
+            if (t.equals(q) || d.equals(q)) return el;
+            if (partial == null && (t.contains(q) || d.contains(q))) partial = el;
+        }
+        return partial;
+    }
+
+    private AccessibilityNodeInfo findBestMatchingNode(AccessibilityNodeInfo root, ScreenElement el) {
+        if (root == null || el == null) return null;
+        AccessibilityNodeInfo exact = findNodeByBounds(root, el.bounds, el.bestLabel(), el.viewId);
+        if (exact != null) return exact;
+        if (!el.viewId.isEmpty()) {
+            List<AccessibilityNodeInfo> byId = root.findAccessibilityNodeInfosByViewId(el.viewId);
+            if (byId != null && !byId.isEmpty()) return byId.get(0);
+        }
+        if (!el.bestLabel().isEmpty()) {
+            List<AccessibilityNodeInfo> byText = root.findAccessibilityNodeInfosByText(el.bestLabel());
+            if (byText != null && !byText.isEmpty()) return byText.get(0);
+        }
+        return null;
+    }
+
+    private AccessibilityNodeInfo findNodeByBounds(AccessibilityNodeInfo node, Rect targetBounds, String label, String viewId) {
         if (node == null) return null;
         Rect r = new Rect();
         node.getBoundsInScreen(r);
         if (r.equals(targetBounds)) {
             String nt = node.getText() != null ? node.getText().toString().trim() : "";
             String nd = node.getContentDescription() != null ? node.getContentDescription().toString().trim() : "";
-            if (label.isEmpty() || label.equals(nt) || label.equals(nd)) return node;
+            String nv = node.getViewIdResourceName() != null ? node.getViewIdResourceName() : "";
+            if ((label.isEmpty() || label.equals(nt) || label.equals(nd)) && (viewId.isEmpty() || viewId.equals(nv))) {
+                return node;
+            }
         }
         for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo child = node.getChild(i);
-            AccessibilityNodeInfo found = findNodeByBoundsAndLabel(child, targetBounds, label);
+            AccessibilityNodeInfo found = findNodeByBounds(node.getChild(i), targetBounds, label, viewId);
             if (found != null) return found;
         }
         return null;
     }
 
-    private boolean tryPerformClickUpwards(AccessibilityNodeInfo node) {
+    private boolean tryPerformActionUpwards(AccessibilityNodeInfo node, int actionId, boolean checkClickFlag) {
         AccessibilityNodeInfo cur = node;
         int hops = 0;
-        while (cur != null && hops < 5) {
-            if (cur.isClickable()) {
-                return cur.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        while (cur != null && hops < 7) {
+            boolean eligible = checkClickFlag ? (cur.isClickable() || cur.isCheckable()) : cur.isLongClickable();
+            if (eligible) {
+                if (cur.performAction(actionId)) return true;
             }
             cur = cur.getParent();
             hops++;
         }
-        return false;
+        // Final attempt directly on the leaf node
+        return node.performAction(actionId);
     }
 
     public ActionResult scrollNodeOrGestureDetailed(String direction) {
         String dir = direction == null ? "down" : direction.trim().toLowerCase(Locale.ROOT);
         if (dir.equals("down") || dir.equals("up")) {
-            AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (root != null) {
-                AccessibilityNodeInfo scroller = findFirstScrollable(root);
-                if (scroller != null) {
-                    int act = dir.equals("down")
-                            ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                            : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
-                    if (scroller.performAction(act)) {
-                        return new ActionResult(true, "ACTION_SCROLL", "Scrolled " + dir, false);
-                    }
+            int act = dir.equals("down")
+                    ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                    : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+            String actName = dir.equals("down") ? "ACTION_SCROLL_FORWARD" : "ACTION_SCROLL_BACKWARD";
+            for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
+                AccessibilityNodeInfo best = findLargestScrollable(root);
+                if (best != null && best.performAction(act)) {
+                    return new ActionResult(true, actName, "Scrolled " + dir + " on " + best.getClassName(), false);
                 }
             }
+        }
+        if (!hasCapability(AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES)) {
+            return new ActionResult(false, "blocked", "No scrollable node accepted ACTION_SCROLL and gesture capability missing.", false);
         }
         boolean ok;
         switch (dir) {
@@ -653,17 +729,30 @@ public class TalimAccessibilityService extends AccessibilityService {
             case "right": ok = scrollRight(); break;
             default: ok = scrollDown(); break;
         }
-        return new ActionResult(ok, "dispatchGesture", ok ? "Swiped " + dir : "Scroll gesture failed", false);
+        return new ActionResult(ok, "dispatchGesture",
+                ok ? "Swiped " + dir : "Scroll gesture cancelled by OS (check screen/overlay)", false);
     }
 
-    private AccessibilityNodeInfo findFirstScrollable(AccessibilityNodeInfo node) {
-        if (node == null) return null;
-        if (node.isScrollable() && node.isVisibleToUser()) return node;
-        for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo found = findFirstScrollable(node.getChild(i));
-            if (found != null) return found;
+    private AccessibilityNodeInfo findLargestScrollable(AccessibilityNodeInfo node) {
+        if (node == null || !node.isVisibleToUser()) return null;
+        AccessibilityNodeInfo best = null;
+        long bestArea = 0;
+        if (node.isScrollable()) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            best = node;
+            bestArea = Math.max(1, (long) r.width() * r.height());
         }
-        return null;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo cand = findLargestScrollable(node.getChild(i));
+            if (cand != null) {
+                Rect r = new Rect();
+                cand.getBoundsInScreen(r);
+                long area = (long) r.width() * r.height();
+                if (area > bestArea) { best = cand; bestArea = area; }
+            }
+        }
+        return best;
     }
 
     public ActionResult typeIntoNodeDetailed(int index, String text) {
@@ -673,28 +762,39 @@ public class TalimAccessibilityService extends AccessibilityService {
             if (el.isPassword) {
                 return new ActionResult(false, "guard", "Password field blocked by sensitive-screen guard", true);
             }
+            // Try direct ACTION_SET_TEXT before touching coordinates
+            for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
+                AccessibilityNodeInfo node = findBestMatchingNode(root, el);
+                if (node != null && node.isEditable()) {
+                    ActionResult direct = setTextOnNode(node, text);
+                    if (direct.ok || direct.sensitiveBlocked) return direct;
+                }
+            }
             tap(el.centerX(), el.centerY());
-            try { Thread.sleep(160); } catch (InterruptedException ignored) {}
+            try { Thread.sleep(180); } catch (InterruptedException ignored) {}
         }
         return typeIntoFocusedDetailed(text);
     }
 
     public ActionResult typeIntoFocusedDetailed(String text) {
         if (text == null) return new ActionResult(false, "none", "Null text", false);
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return new ActionResult(false, "none", "No active window", false);
+        for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
+            AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (target == null) target = findFirstEditable(root);
+            if (target != null) return setTextOnNode(target, text);
+        }
+        return new ActionResult(false, "none", "No editable input field found on target screen", false);
+    }
 
-        AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-        if (target == null) target = findFirstEditable(root);
-        if (target == null) return new ActionResult(false, "none", "No editable input field found on screen", false);
+    private ActionResult setTextOnNode(AccessibilityNodeInfo target, String text) {
         if (target.isPassword()) {
             return new ActionResult(false, "guard", "Blocked typing into password field", true);
         }
-
+        target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         Bundle args = new Bundle();
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
         if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-            return new ActionResult(true, "ACTION_SET_TEXT", "Text entered", false);
+            return new ActionResult(true, "ACTION_SET_TEXT", "Text entered directly into input", false);
         }
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
@@ -705,12 +805,11 @@ public class TalimAccessibilityService extends AccessibilityService {
                 }
             }
         } catch (Throwable ignored) {}
-        return new ActionResult(false, "ACTION_SET_TEXT", "Target field rejected text input", false);
+        return new ActionResult(false, "ACTION_SET_TEXT", "Target field rejected ACTION_SET_TEXT & ACTION_PASTE", false);
     }
 
-    // Legacy boolean wrappers kept for backwards compatibility
-    public boolean tap(float x, float y) { return dispatchSingleStroke(x, y, x, y, 65); }
-    public boolean longPress(float x, float y, long durationMs) { return dispatchSingleStroke(x, y, x, y, Math.max(500, durationMs)); }
+    public boolean tap(float x, float y) { return dispatchSingleStroke(x, y, x, y, 70); }
+    public boolean longPress(float x, float y, long durationMs) { return dispatchSingleStroke(x, y, x, y, Math.max(550, durationMs)); }
     public boolean doubleTap(float x, float y) {
         boolean first = tap(x, y);
         try { Thread.sleep(110); } catch (InterruptedException ignored) {}
@@ -726,10 +825,10 @@ public class TalimAccessibilityService extends AccessibilityService {
 
     private boolean dispatchSingleStroke(float x1, float y1, float x2, float y2, long durationMs) {
         DisplayMetrics dm = getRealDisplayMetrics();
-        float cx1 = Math.max(1f, Math.min(dm.widthPixels - 2f, x1));
-        float cy1 = Math.max(1f, Math.min(dm.heightPixels - 2f, y1));
-        float cx2 = Math.max(1f, Math.min(dm.widthPixels - 2f, x2));
-        float cy2 = Math.max(1f, Math.min(dm.heightPixels - 2f, y2));
+        float cx1 = Math.max(2f, Math.min(dm.widthPixels - 3f, x1));
+        float cy1 = Math.max(2f, Math.min(dm.heightPixels - 3f, y1));
+        float cx2 = Math.max(2f, Math.min(dm.widthPixels - 3f, x2));
+        float cy2 = Math.max(2f, Math.min(dm.heightPixels - 3f, y2));
 
         Path path = new Path();
         path.moveTo(cx1, cy1);
@@ -739,16 +838,20 @@ public class TalimAccessibilityService extends AccessibilityService {
                 .addStroke(new GestureDescription.StrokeDescription(path, 0, durationMs))
                 .build();
 
+        // Avoid deadlocking if accidentally called on main looper
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return dispatchGesture(gesture, null, gestureHandler);
+        }
+
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicBoolean ok = new AtomicBoolean(false);
-        mainHandler.post(() -> {
-            boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
-                @Override public void onCompleted(GestureDescription gd) { ok.set(true); latch.countDown(); }
-                @Override public void onCancelled(GestureDescription gd) { ok.set(false); latch.countDown(); }
-            }, null);
-            if (!dispatched) latch.countDown();
-        });
-        try { latch.await(durationMs + 1500L, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+        Handler cbHandler = gestureHandler != null ? gestureHandler : mainHandler;
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription gd) { ok.set(true); latch.countDown(); }
+            @Override public void onCancelled(GestureDescription gd) { ok.set(false); latch.countDown(); }
+        }, cbHandler);
+        if (!dispatched) return false;
+        try { latch.await(durationMs + 1600L, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
         return ok.get();
     }
 
@@ -770,13 +873,12 @@ public class TalimAccessibilityService extends AccessibilityService {
     }
 
     public boolean pressEnterOnFocused() {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return false;
-        AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-        if (target == null) target = findFirstEditable(root);
-        if (target == null) return false;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+        for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
+            AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (target == null) target = findFirstEditable(root);
+            if (target != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId())) return true;
+            }
         }
         return false;
     }
@@ -791,27 +893,45 @@ public class TalimAccessibilityService extends AccessibilityService {
         return null;
     }
 
-    public boolean performGlobal(String name) {
-        if (name == null) return false;
-        switch (name.trim().toLowerCase(Locale.ROOT)) {
+    public ActionResult performGlobalDetailed(String name) {
+        if (name == null) return new ActionResult(false, "performGlobalAction", "Empty action name", false);
+        String key = name.trim().toLowerCase(Locale.ROOT);
+        int code;
+        switch (key) {
             case "home":
-            case "go_home": return performGlobalAction(GLOBAL_ACTION_HOME);
+            case "go_home": code = GLOBAL_ACTION_HOME; break;
             case "back":
-            case "go_back": return performGlobalAction(GLOBAL_ACTION_BACK);
+            case "go_back": code = GLOBAL_ACTION_BACK; break;
             case "recents":
-            case "apps": return performGlobalAction(GLOBAL_ACTION_RECENTS);
+            case "apps": code = GLOBAL_ACTION_RECENTS; break;
             case "notifications":
-            case "open_notifications": return performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
-            case "quick_settings": return performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS);
+            case "open_notifications": code = GLOBAL_ACTION_NOTIFICATIONS; break;
+            case "quick_settings": code = GLOBAL_ACTION_QUICK_SETTINGS; break;
             case "power":
-            case "power_dialog": return performGlobalAction(GLOBAL_ACTION_POWER_DIALOG);
+            case "power_dialog": code = GLOBAL_ACTION_POWER_DIALOG; break;
             case "screenshot":
-                return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT);
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                    return new ActionResult(false, "performGlobalAction", "Global screenshot requires Android 9+", false);
+                }
+                code = GLOBAL_ACTION_TAKE_SCREENSHOT;
+                break;
             case "lock":
             case "lock_screen":
-                return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
-            default: return false;
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                    return new ActionResult(false, "performGlobalAction", "Lock screen requires Android 9+", false);
+                }
+                code = GLOBAL_ACTION_LOCK_SCREEN;
+                break;
+            default:
+                return new ActionResult(false, "performGlobalAction", "Unknown global action: " + name, false);
         }
+        boolean ok = performGlobalAction(code);
+        return new ActionResult(ok, "performGlobalAction",
+                ok ? "Executed global action: " + key : "Android rejected global action: " + key, false);
+    }
+
+    public boolean performGlobal(String name) {
+        return performGlobalDetailed(name).ok;
     }
 
     public static String getLastPackage() { return lastPackage; }
