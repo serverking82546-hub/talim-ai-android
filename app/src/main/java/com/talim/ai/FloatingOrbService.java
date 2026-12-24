@@ -57,6 +57,7 @@ public class FloatingOrbService extends Service {
     private DeviceController device;
     private VoicePackManager voicePack;
     private VoiceController voice;
+    private CameraVisionController cameraVision;
     private SupabaseSyncClient supabase;
     private ScreenAgentController agent;
 
@@ -75,6 +76,7 @@ public class FloatingOrbService extends Service {
         device = new DeviceController(this);
         voicePack = new VoicePackManager(this, prefs);
         voice = new VoiceController(this, prefs, voicePack);
+        cameraVision = new CameraVisionController(this);
         supabase = new SupabaseSyncClient(prefs);
         agent = new ScreenAgentController(gemini, device, prefs, supabase);
 
@@ -399,6 +401,46 @@ public class FloatingOrbService extends Service {
         String q = text.toLowerCase();
         supabase.logHistoryAsync(text, "orb");
 
+        if (VoiceController.isDismissCommand(text)) {
+            voice.forceExitActiveSession();
+            showStatus("Standby — 'Talim' bol kar bulao.");
+            voice.speak("Theek hai, zaroorat ho to Talim bol kar bula lena.");
+            return;
+        }
+        VoiceController.WakeParseResult wp = VoiceController.parseWakeWord(text);
+        if (wp.matched && wp.inlineCommand.isEmpty()) {
+            showStatus("Active — boliye...");
+            voice.speak("Haan boliye, main Talim AI sun raha hoon.");
+            return;
+        }
+        if (wp.matched && !wp.inlineCommand.isEmpty()) {
+            text = wp.inlineCommand;
+            q = text.toLowerCase();
+        }
+
+        if (CameraVisionController.isCameraVisionCommand(text)) {
+            boolean useFront = CameraVisionController.wantsFrontCamera(text);
+            final String qFinal = text;
+            cameraVision.captureSingleFrameAsync(useFront, new CameraVisionController.CaptureListener() {
+                @Override public void onCameraState(boolean active, String facing) {
+                    if (active) showStatus("📷 Camera active (" + facing + ") — 1 frame...");
+                }
+                @Override public void onResult(boolean ok, boolean needsPerm, String b64, String facing, String err) {
+                    if (!ok) {
+                        String msg = needsPerm ? "Camera permission Talim AI app me allow karo." : ("Camera error: " + err);
+                        showStatus(msg);
+                        voice.speak(msg);
+                        return;
+                    }
+                    GeminiClient.GeminiReply r = gemini.analyzeCameraFrame(qFinal, b64);
+                    String out = r.ok ? r.text : r.error;
+                    showStatus("📷 " + out);
+                    voice.speak(out);
+                }
+            });
+            return;
+        }
+
         if (q.contains("screen") && (q.contains("padh") || q.contains("read") || q.contains("kya hai") || q.contains("explain"))) {
             readCurrentScreen(); return;
         }
@@ -474,11 +516,13 @@ public class FloatingOrbService extends Service {
         }
 
         // Fast Gemini Q&A with automatic live Google Search grounding on time-sensitive queries
+        final String cmdText = text;
+        final String cmdQ = q;
         new Thread(() -> {
             TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
-            String screenCtx = (acc != null && q.contains("screen")) ? acc.captureScreenSnapshot().compactText : "";
+            String screenCtx = (acc != null && cmdQ.contains("screen")) ? acc.captureScreenSnapshot().compactText : "";
             String sys = "You are Talim AI floating assistant. Reply ultra-concisely (1-3 sentences) in Hinglish/Hindi/English.";
-            String prompt = screenCtx.isEmpty() ? text : ("User asked: " + text + "\nCurrent screen:\n" + screenCtx);
+            String prompt = screenCtx.isEmpty() ? cmdText : ("User asked: " + cmdText + "\nCurrent screen:\n" + screenCtx);
             GeminiClient.GeminiReply r = gemini.generateFast(sys, prompt, null, "MINIMAL", 260, false, true);
             String out = r.ok ? r.text : r.error;
             String badge = r.ok ? (" (" + r.latencyMs + "ms" + (r.grounded ? " · Live" : "") + ")") : "";

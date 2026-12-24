@@ -18,6 +18,7 @@ import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -25,192 +26,213 @@ import java.util.zip.ZipInputStream;
 import javax.net.ssl.HttpsURLConnection;
 
 /**
- * Manages downloadable and on-device synthesized offline TTS voice packs with:
- * - Atomic download / build progress callbacks
- * - Real non-zero byte size + SHA-256 integrity verification (never marks corrupt packs Ready)
- * - Automatic corruption detection & one-tap repair
- * - Fast offline lookup for common Talim AI Hindi/Hinglish/English phrases
+ * Dual Indian Male & Indian Female offline TTS Voice Pack manager stored in filesDir/voices/:
+ * - Two selectable entries: "indian_male" and "indian_female".
+ * - One-tap HTTPS download OR on-device Android TTS synthesis with progress %, cancel, retry,
+ *   non-zero byte check, and SHA-256 integrity verification.
+ * - Auto-activates newly verified voice pack for playback & TTS gender matching.
  */
 public class VoicePackManager {
     private static final String TAG = "TalimVoicePack";
-    private static final String PACK_DIR_NAME = "voice_packs";
-    private static final String CLIPS_DIR_NAME = "clips";
+    public static final String PACK_MALE = "indian_male";
+    public static final String PACK_FEMALE = "indian_female";
+    private static final String VOICES_ROOT = "voices";
+    private static final String CLIPS_DIR = "clips";
     private static final String MANIFEST_FILE = "manifest.json";
-    private static final long MAX_PACK_BYTES = 80L * 1024L * 1024L; // 80 MB safety cap
+    private static final long MAX_PACK_BYTES = 80L * 1024L * 1024L;
 
-    // Core assistant phrases cached for instant zero-latency offline playback
     private static final LinkedHashMap<String, String> CORE_PHRASES = new LinkedHashMap<>();
     static {
-        CORE_PHRASES.put("greet", "Haan boliye, main Talim AI ready hoon.");
+        CORE_PHRASES.put("greet", "Haan boliye, main Talim AI sun raha hoon.");
         CORE_PHRASES.put("listening", "Sun raha hoon.");
-        CORE_PHRASES.put("thinking", "Ek second, dekh raha hoon.");
+        CORE_PHRASES.put("dismiss", "Theek hai, zaroorat ho to Talim bol kar bula lena.");
         CORE_PHRASES.put("stopped", "Theek hai, ruk gaya.");
         CORE_PHRASES.put("torch_toggle", "Flashlight toggle kar di.");
         CORE_PHRASES.put("screen_read_start", "Screen padh raha hoon.");
+        CORE_PHRASES.put("cam_looking", "Camera se dekh raha hoon.");
         CORE_PHRASES.put("acc_needed", "Accessibility screen control on karo.");
-        CORE_PHRASES.put("no_notifs", "Abhi koi nayi notification nahi hai.");
         CORE_PHRASES.put("done", "Kaam complete ho gaya.");
         CORE_PHRASES.put("safe_pause", "Safety pause: sensitive screen detect hui hai.");
     }
 
     public interface ProgressCallback {
-        void onProgress(int percent, String stage);
-        void onComplete(boolean ok, JSONObject statusJson, String message);
+        void onProgress(String packId, int percent, String stage);
+        void onComplete(String packId, boolean ok, boolean cancelled, JSONObject statusJson, String message);
     }
 
     private final Context context;
     private final SecurePrefs prefs;
-    private final File packDir;
-    private final File clipsDir;
-    private final File manifestFile;
-
-    private final AtomicBoolean busy = new AtomicBoolean(false);
-    private volatile int progressPct = 0;
-    private volatile String currentStage = "";
+    private final File voicesRoot;
+    private final Map<String, AtomicBoolean> busyMap = new ConcurrentHashMap<>();
+    private final Map<String, AtomicBoolean> cancelMap = new ConcurrentHashMap<>();
+    private final Map<String, Integer> progressMap = new ConcurrentHashMap<>();
+    private final Map<String, String> stageMap = new ConcurrentHashMap<>();
 
     public VoicePackManager(Context context, SecurePrefs prefs) {
         this.context = context.getApplicationContext();
         this.prefs = prefs;
-        this.packDir = new File(this.context.getFilesDir(), PACK_DIR_NAME);
-        this.clipsDir = new File(this.packDir, CLIPS_DIR_NAME);
-        this.manifestFile = new File(this.packDir, MANIFEST_FILE);
+        this.voicesRoot = new File(this.context.getFilesDir(), VOICES_ROOT);
+        busyMap.put(PACK_MALE, new AtomicBoolean(false));
+        busyMap.put(PACK_FEMALE, new AtomicBoolean(false));
+        cancelMap.put(PACK_MALE, new AtomicBoolean(false));
+        cancelMap.put(PACK_FEMALE, new AtomicBoolean(false));
     }
 
-    public boolean isBusy() {
-        return busy.get();
+    public static String normalizePackId(String id) {
+        if (id != null && id.toLowerCase(Locale.ROOT).contains("female")) return PACK_FEMALE;
+        return PACK_MALE;
     }
 
-    /**
-     * Re-verifies every clip file on disk: exists, size > 0, and SHA-256 matches manifest.json.
-     */
-    public JSONObject verifyIntegrity() {
+    public static String genderForPack(String packId) {
+        return PACK_FEMALE.equals(normalizePackId(packId)) ? "female" : "male";
+    }
+
+    public String getActivePackId() {
+        String saved = prefs.getString(SecurePrefs.K_ACTIVE_VOICE_PACK, "");
+        if (PACK_MALE.equals(saved) || PACK_FEMALE.equals(saved)) return saved;
+        return "female".equalsIgnoreCase(prefs.getString(SecurePrefs.K_VOICE_GENDER, "male")) ? PACK_FEMALE : PACK_MALE;
+    }
+
+    public void activatePack(String packId) {
+        String id = normalizePackId(packId);
+        prefs.putString(SecurePrefs.K_ACTIVE_VOICE_PACK, id);
+        prefs.putString(SecurePrefs.K_VOICE_GENDER, genderForPack(id));
+    }
+
+    public void cancelOperation(String packId) {
+        String id = normalizePackId(packId);
+        AtomicBoolean c = cancelMap.get(id);
+        if (c != null) c.set(true);
+    }
+
+    public File getPackDir(String packId) { return new File(voicesRoot, normalizePackId(packId)); }
+
+    public String getConfiguredUrl(String packId) {
+        String id = normalizePackId(packId);
+        String key = PACK_FEMALE.equals(id) ? SecurePrefs.K_VOICE_PACK_FEMALE_URL : SecurePrefs.K_VOICE_PACK_MALE_URL;
+        String u = prefs.getString(key, "");
+        if (u.isEmpty() && PACK_MALE.equals(id)) u = prefs.getString(SecurePrefs.K_VOICE_PACK_URL, "");
+        return u;
+    }
+
+    public void setConfiguredUrl(String packId, String url) {
+        String id = normalizePackId(packId);
+        String key = PACK_FEMALE.equals(id) ? SecurePrefs.K_VOICE_PACK_FEMALE_URL : SecurePrefs.K_VOICE_PACK_MALE_URL;
+        prefs.putString(key, url == null ? "" : url.trim());
+    }
+
+    public JSONObject verifyAllPacksJson() {
         JSONObject out = new JSONObject();
         try {
-            if (busy.get()) {
-                out.put("status", "Downloading");
-                out.put("ready", false);
-                out.put("progress", progressPct);
-                out.put("detail", currentStage.isEmpty() ? ("Processing... " + progressPct + "%") : currentStage);
-                out.put("fileCount", 0);
-                out.put("totalBytes", 0);
-                return out;
-            }
-            if (!manifestFile.exists() || manifestFile.length() == 0) {
-                out.put("status", "Missing");
-                out.put("ready", false);
-                out.put("detail", "No offline voice pack downloaded yet. Tap Build Offline Pack or Download URL.");
-                out.put("fileCount", 0);
-                out.put("totalBytes", 0);
-                out.put("url", prefs.getString(SecurePrefs.K_VOICE_PACK_URL, ""));
-                return out;
-            }
-
-            JSONObject manifest = new JSONObject(readFileText(manifestFile));
-            JSONArray files = manifest.optJSONArray("files");
-            String source = manifest.optString("source", "unknown");
-            String builtAt = manifest.optString("updatedAt", "");
-            if (files == null || files.length() == 0) {
-                out.put("status", "Corrupt");
-                out.put("ready", false);
-                out.put("detail", "Voice pack manifest is empty.");
-                out.put("fileCount", 0);
-                out.put("totalBytes", 0);
-                return out;
-            }
-
-            int validCount = 0;
-            long totalBytes = 0;
-            String corruptReason = "";
-            for (int i = 0; i < files.length(); i++) {
-                JSONObject item = files.optJSONObject(i);
-                if (item == null) {
-                    corruptReason = "Malformed entry in manifest";
-                    break;
-                }
-                String rel = sanitizeRelName(item.optString("file", ""));
-                long expectedSize = item.optLong("size", 0);
-                String expectedHash = item.optString("sha256", "").toLowerCase(Locale.ROOT);
-                File f = new File(packDir, rel);
-                if (rel.isEmpty() || !f.exists() || !f.isFile()) {
-                    corruptReason = "Missing file: " + rel;
-                    break;
-                }
-                long actualSize = f.length();
-                if (actualSize <= 0 || (expectedSize > 0 && actualSize != expectedSize)) {
-                    corruptReason = "Invalid size for " + rel + " (" + actualSize + "B)";
-                    break;
-                }
-                if (expectedHash.isEmpty()) {
-                    corruptReason = "Missing checksum for " + rel;
-                    break;
-                }
-                String actualHash = sha256Hex(f);
-                if (!expectedHash.equals(actualHash)) {
-                    corruptReason = "Checksum mismatch for " + rel;
-                    break;
-                }
-                validCount++;
-                totalBytes += actualSize;
-            }
-
-            if (!corruptReason.isEmpty()) {
-                out.put("status", "Corrupt");
-                out.put("ready", false);
-                out.put("detail", corruptReason + " — Tap Repair to rebuild/re-download.");
-                out.put("fileCount", validCount);
-                out.put("totalBytes", totalBytes);
-                out.put("source", source);
-                out.put("url", prefs.getString(SecurePrefs.K_VOICE_PACK_URL, ""));
-                return out;
-            }
-
-            out.put("status", "Ready");
-            out.put("ready", true);
-            out.put("source", source);
-            out.put("updatedAt", builtAt);
-            out.put("fileCount", validCount);
-            out.put("totalBytes", totalBytes);
-            out.put("url", prefs.getString(SecurePrefs.K_VOICE_PACK_URL, ""));
-            out.put("detail", "Verified " + validCount + " clips (" + formatKb(totalBytes) + ", SHA-256 OK, " + source + ")");
-        } catch (Throwable t) {
-            try {
-                out.put("status", "Corrupt");
-                out.put("ready", false);
-                out.put("detail", "Manifest read error: " + t.getMessage());
-                out.put("fileCount", 0);
-                out.put("totalBytes", 0);
-            } catch (Exception ignored) {}
-        }
+            String active = getActivePackId();
+            JSONObject male = verifyPack(PACK_MALE);
+            JSONObject female = verifyPack(PACK_FEMALE);
+            JSONObject activeObj = PACK_FEMALE.equals(active) ? female : male;
+            out.put("activePack", active);
+            out.put("indian_male", male);
+            out.put("indian_female", female);
+            // Backwards-compatible top-level summary mirrors active pack
+            out.put("status", activeObj.optString("status", "Missing"));
+            out.put("ready", activeObj.optBoolean("ready", false));
+            out.put("fileCount", activeObj.optInt("fileCount", 0));
+            out.put("totalBytes", activeObj.optLong("totalBytes", 0));
+            out.put("detail", activeObj.optString("label") + ": " + activeObj.optString("detail"));
+        } catch (Exception ignored) {}
         return out;
     }
 
-    /**
-     * Returns a verified local audio file matching a known short phrase, or null if absent/corrupt.
-     */
-    public File getVerifiedClipForText(String text) {
-        if (text == null || text.trim().isEmpty() || !manifestFile.exists()) return null;
-        String norm = normalize(text);
-        String matchedKey = null;
-        for (Map.Entry<String, String> e : CORE_PHRASES.entrySet()) {
-            if (normalize(e.getValue()).equals(norm) || e.getKey().equals(norm)) {
-                matchedKey = e.getKey();
-                break;
-            }
-        }
-        if (matchedKey == null) return null;
+    public JSONObject verifyIntegrity() {
+        return verifyAllPacksJson();
+    }
+
+    public JSONObject verifyPack(String rawPackId) {
+        String id = normalizePackId(rawPackId);
+        String label = PACK_FEMALE.equals(id) ? "Indian Female Voice" : "Indian Male Voice";
+        File dir = getPackDir(id);
+        File mf = new File(dir, MANIFEST_FILE);
+        JSONObject out = new JSONObject();
         try {
-            JSONObject manifest = new JSONObject(readFileText(manifestFile));
+            out.put("id", id);
+            out.put("label", label);
+            out.put("locale", "hi-IN / en-IN");
+            out.put("active", id.equals(getActivePackId()));
+            out.put("url", getConfiguredUrl(id));
+            out.put("storagePath", "files/voices/" + id);
+
+            AtomicBoolean busy = busyMap.get(id);
+            if (busy != null && busy.get()) {
+                int pct = progressMap.containsKey(id) ? progressMap.get(id) : 0;
+                String st = stageMap.containsKey(id) ? stageMap.get(id) : "Working...";
+                return out.put("status", "Downloading").put("ready", false).put("progress", pct)
+                        .put("detail", st).put("fileCount", 0).put("totalBytes", 0);
+            }
+            if (!mf.exists() || mf.length() == 0) {
+                return out.put("status", "Missing").put("ready", false)
+                        .put("detail", "Not downloaded/cached yet.").put("fileCount", 0).put("totalBytes", 0);
+            }
+
+            JSONObject manifest = new JSONObject(readFileText(mf));
             JSONArray files = manifest.optJSONArray("files");
-            if (files == null) return null;
+            String source = manifest.optString("source", "unknown");
+            if (files == null || files.length() == 0) {
+                return out.put("status", "Corrupt").put("ready", false)
+                        .put("detail", "Manifest empty.").put("fileCount", 0).put("totalBytes", 0);
+            }
+
+            int valid = 0;
+            long totalBytes = 0;
+            String err = "";
             for (int i = 0; i < files.length(); i++) {
                 JSONObject item = files.optJSONObject(i);
-                if (item != null && matchedKey.equals(item.optString("key", ""))) {
-                    String rel = sanitizeRelName(item.optString("file", ""));
-                    String hash = item.optString("sha256", "").toLowerCase(Locale.ROOT);
-                    File f = new File(packDir, rel);
-                    if (f.exists() && f.length() > 0 && !hash.isEmpty() && hash.equals(sha256Hex(f))) {
-                        return f;
-                    }
+                if (item == null) { err = "Malformed manifest entry"; break; }
+                String rel = sanitizeRel(item.optString("file", ""));
+                long expSize = item.optLong("size", 0);
+                String expHash = item.optString("sha256", "").toLowerCase(Locale.ROOT);
+                File f = new File(dir, rel);
+                if (rel.isEmpty() || !f.exists() || !f.isFile()) { err = "Missing " + rel; break; }
+                long sz = f.length();
+                if (sz <= 0 || (expSize > 0 && sz != expSize)) { err = "Size mismatch: " + rel; break; }
+                if (expHash.isEmpty() || !expHash.equals(sha256Hex(f))) { err = "SHA-256 mismatch: " + rel; break; }
+                valid++;
+                totalBytes += sz;
+            }
+            if (!err.isEmpty()) {
+                return out.put("status", "Corrupt").put("ready", false).put("source", source)
+                        .put("fileCount", valid).put("totalBytes", totalBytes)
+                        .put("detail", err + " — tap Retry/Build to repair.");
+            }
+            return out.put("status", "Ready").put("ready", true).put("source", source)
+                    .put("fileCount", valid).put("totalBytes", totalBytes)
+                    .put("detail", "Verified " + valid + " clips (" + formatKb(totalBytes) + ", SHA-256 OK)");
+        } catch (Throwable t) {
+            try { return out.put("status", "Corrupt").put("ready", false).put("detail", "Error: " + t.getMessage()); }
+            catch (Exception ignored) { return out; }
+        }
+    }
+
+    public File getVerifiedClipForText(String packId, String text) {
+        String id = normalizePackId(packId);
+        if (text == null || text.trim().isEmpty()) return null;
+        File dir = getPackDir(id);
+        File mf = new File(dir, MANIFEST_FILE);
+        if (!mf.exists()) return null;
+
+        String norm = normalize(text);
+        String key = null;
+        for (Map.Entry<String, String> e : CORE_PHRASES.entrySet()) {
+            if (normalize(e.getValue()).equals(norm) || e.getKey().equals(norm)) { key = e.getKey(); break; }
+        }
+        if (key == null) return null;
+        try {
+            JSONArray files = new JSONObject(readFileText(mf)).optJSONArray("files");
+            if (files == null) return null;
+            for (int i = 0; i < files.length(); i++) {
+                JSONObject it = files.optJSONObject(i);
+                if (it != null && key.equals(it.optString("key", ""))) {
+                    String rel = sanitizeRel(it.optString("file", ""));
+                    String hash = it.optString("sha256", "").toLowerCase(Locale.ROOT);
+                    File f = new File(dir, rel);
+                    if (f.exists() && f.length() > 0 && !hash.isEmpty() && hash.equals(sha256Hex(f))) return f;
                     return null;
                 }
             }
@@ -218,259 +240,238 @@ public class VoicePackManager {
         return null;
     }
 
-    /**
-     * Generates a genuine offline verified voice pack on device by synthesizing
-     * core Hindi/Hinglish assistant phrases via native Android TextToSpeech.
-     */
-    public void buildOfflinePackFromDeviceTtsAsync(VoiceController voice, ProgressCallback cb) {
-        if (!busy.compareAndSet(false, true)) {
-            if (cb != null) cb.onComplete(false, verifyIntegrity(), "Voice pack task already running.");
+    public void buildOfflinePackAsync(String rawPackId, VoiceController voice, ProgressCallback cb) {
+        String id = normalizePackId(rawPackId);
+        String gender = genderForPack(id);
+        AtomicBoolean busy = busyMap.get(id);
+        AtomicBoolean cancel = cancelMap.get(id);
+        if (busy == null || !busy.compareAndSet(false, true)) {
+            if (cb != null) cb.onComplete(id, false, false, verifyPack(id), "Already building " + id);
             return;
         }
-        progressPct = 0;
-        currentStage = "Preparing offline voice pack...";
+        cancel.set(false);
+        progressMap.put(id, 0);
+        stageMap.put(id, "Preparing " + gender + " voice...");
+
         new Thread(() -> {
-            File stageDir = new File(context.getCacheDir(), "voice_pack_stage");
-            File stageClips = new File(stageDir, CLIPS_DIR_NAME);
+            File stageDir = new File(context.getCacheDir(), "voice_stage_" + id);
+            File stageClips = new File(stageDir, CLIPS_DIR);
             try {
                 deleteRecursive(stageDir);
                 if (!stageClips.mkdirs()) throw new IllegalStateException("Cannot create staging dir");
 
-                int total = CORE_PHRASES.size();
-                int idx = 0;
+                int total = CORE_PHRASES.size(), i = 0;
                 JSONArray manifestFiles = new JSONArray();
-                for (Map.Entry<String, String> entry : CORE_PHRASES.entrySet()) {
-                    idx++;
-                    String key = entry.getKey();
-                    String phrase = entry.getValue();
-                    int pct = Math.round(((idx - 1) * 100f) / total);
-                    progressPct = pct;
-                    currentStage = "Caching phrase " + idx + "/" + total + " (" + key + ")";
-                    if (cb != null) cb.onProgress(pct, currentStage);
+                for (Map.Entry<String, String> e : CORE_PHRASES.entrySet()) {
+                    if (cancel.get()) throw new InterruptedException("Cancelled by user");
+                    i++;
+                    int pct = Math.round(((i - 1) * 100f) / total);
+                    String stage = "Caching " + id.replace('_', ' ') + " " + i + "/" + total;
+                    progressMap.put(id, pct);
+                    stageMap.put(id, stage);
+                    if (cb != null) cb.onProgress(id, pct, stage);
 
-                    File outWav = new File(stageClips, key + ".wav");
-                    boolean ok = voice.synthesizePhraseToFileSync(phrase, outWav, 10000);
+                    File outWav = new File(stageClips, e.getKey() + ".wav");
+                    boolean ok = voice.synthesizePhraseWithGenderSync(e.getValue(), gender, outWav, 10000);
                     if (!ok || !outWav.exists() || outWav.length() == 0) {
-                        throw new IllegalStateException("TTS failed to synthesize '" + key + "' (check device TTS engine/voices)");
+                        throw new IllegalStateException("TTS failed on '" + e.getKey() + "' — check device TTS voices.");
                     }
-                    JSONObject rec = new JSONObject();
-                    rec.put("key", key);
-                    rec.put("phrase", phrase);
-                    rec.put("file", CLIPS_DIR_NAME + "/" + key + ".wav");
-                    rec.put("size", outWav.length());
-                    rec.put("sha256", sha256Hex(outWav));
-                    manifestFiles.put(rec);
+                    manifestFiles.put(new JSONObject()
+                            .put("key", e.getKey())
+                            .put("file", CLIPS_DIR + "/" + e.getKey() + ".wav")
+                            .put("size", outWav.length())
+                            .put("sha256", sha256Hex(outWav)));
                 }
+                if (cancel.get()) throw new InterruptedException("Cancelled by user");
 
-                JSONObject manifest = new JSONObject();
-                manifest.put("version", 1);
-                manifest.put("source", "device_tts_cache");
-                manifest.put("updatedAt", String.valueOf(System.currentTimeMillis()));
-                manifest.put("files", manifestFiles);
-                writeFileText(new File(stageDir, MANIFEST_FILE), manifest.toString(2));
+                JSONObject m = new JSONObject()
+                        .put("version", 2).put("packId", id).put("gender", gender)
+                        .put("source", "device_tts_cache")
+                        .put("updatedAt", String.valueOf(System.currentTimeMillis()))
+                        .put("files", manifestFiles);
+                writeFileText(new File(stageDir, MANIFEST_FILE), m.toString(2));
 
-                // Atomically swap into live pack dir
-                deleteRecursive(packDir);
-                if (!packDir.exists() && !packDir.mkdirs()) throw new IllegalStateException("Cannot create pack dir");
-                moveRecursive(stageDir, packDir);
+                File targetDir = getPackDir(id);
+                deleteRecursive(targetDir);
+                if (!targetDir.exists() && !targetDir.mkdirs()) throw new IllegalStateException("Cannot create " + targetDir);
+                moveRecursive(stageDir, targetDir);
                 deleteRecursive(stageDir);
 
                 busy.set(false);
-                progressPct = 100;
-                currentStage = "Ready";
-                JSONObject verified = verifyIntegrity();
-                boolean ready = verified.optBoolean("ready", false);
+                progressMap.put(id, 100);
+                stageMap.put(id, "Ready");
+                activatePack(id);
+                JSONObject st = verifyPack(id);
                 if (cb != null) {
-                    cb.onProgress(100, ready ? "Voice pack verified!" : "Verification failed");
-                    cb.onComplete(ready, verified, ready ? "Offline TTS voice pack built & SHA-256 verified!" : verified.optString("detail"));
+                    cb.onProgress(id, 100, "Verified & activated!");
+                    cb.onComplete(id, st.optBoolean("ready", false), false, st,
+                            (PACK_FEMALE.equals(id) ? "Indian Female" : "Indian Male") + " voice pack verified & activated!");
                 }
-            } catch (Throwable t) {
-                Log.w(TAG, "Build offline pack failed: " + t.getMessage());
+            } catch (InterruptedException ce) {
                 deleteRecursive(stageDir);
                 busy.set(false);
-                currentStage = "";
-                if (cb != null) cb.onComplete(false, verifyIntegrity(), "Voice pack build failed: " + t.getMessage());
+                stageMap.put(id, "Cancelled");
+                if (cb != null) cb.onComplete(id, false, true, verifyPack(id), "Cancelled.");
+            } catch (Throwable t) {
+                Log.w(TAG, "Build failed for " + id + ": " + t.getMessage());
+                deleteRecursive(stageDir);
+                busy.set(false);
+                stageMap.put(id, "");
+                if (cb != null) cb.onComplete(id, false, false, verifyPack(id), "Build failed: " + t.getMessage());
             }
-        }, "TalimVoicePackBuild").start();
+        }, "TalimVoiceBuild_" + id).start();
     }
 
-    /**
-     * Downloads a voice pack (.zip containing audio clips + optional manifest.json, OR single .wav/.mp3)
-     * over HTTPS with live byte progress and mandatory non-zero size + SHA-256 verification.
-     */
-    public void downloadPackAsync(String rawUrl, String expectedSha256, ProgressCallback cb) {
+    public void downloadPackAsync(String rawPackId, String rawUrl, String expectedSha256, ProgressCallback cb) {
+        String id = normalizePackId(rawPackId);
         String urlStr = rawUrl == null ? "" : rawUrl.trim();
         if (!urlStr.startsWith("https://")) {
-            if (cb != null) cb.onComplete(false, verifyIntegrity(), "Voice pack URL must start with https://");
+            if (cb != null) cb.onComplete(id, false, false, verifyPack(id), "Voice pack URL must start with https://");
             return;
         }
-        if (!busy.compareAndSet(false, true)) {
-            if (cb != null) cb.onComplete(false, verifyIntegrity(), "Another voice pack operation is running.");
+        AtomicBoolean busy = busyMap.get(id);
+        AtomicBoolean cancel = cancelMap.get(id);
+        if (busy == null || !busy.compareAndSet(false, true)) {
+            if (cb != null) cb.onComplete(id, false, false, verifyPack(id), "Operation already running for " + id);
             return;
         }
-        prefs.putString(SecurePrefs.K_VOICE_PACK_URL, urlStr);
-        progressPct = 0;
-        currentStage = "Connecting...";
+        cancel.set(false);
+        setConfiguredUrl(id, urlStr);
+        progressMap.put(id, 0);
+        stageMap.put(id, "Connecting...");
 
         new Thread(() -> {
-            File tmpDownload = new File(context.getCacheDir(), "voice_pack_dl.tmp");
-            File stageDir = new File(context.getCacheDir(), "voice_pack_dl_stage");
+            File tmp = new File(context.getCacheDir(), "vp_dl_" + id + ".tmp");
+            File stageDir = new File(context.getCacheDir(), "vp_dl_stage_" + id);
             HttpsURLConnection conn = null;
             try {
                 deleteRecursive(stageDir);
-                if (tmpDownload.exists()) tmpDownload.delete();
-
-                URL url = new URL(urlStr);
-                conn = (HttpsURLConnection) url.openConnection();
+                if (tmp.exists()) tmp.delete();
+                conn = (HttpsURLConnection) new URL(urlStr).openConnection();
                 conn.setInstanceFollowRedirects(true);
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(20000);
                 int code = conn.getResponseCode();
-                if (code < 200 || code >= 300) {
-                    throw new IllegalStateException("HTTP " + code + " downloading voice pack");
-                }
+                if (code < 200 || code >= 300) throw new IllegalStateException("HTTP " + code);
                 long contentLen = conn.getContentLengthLong();
-                if (contentLen > MAX_PACK_BYTES) {
-                    throw new IllegalStateException("Voice pack exceeds 80 MB safety limit");
-                }
+                if (contentLen > MAX_PACK_BYTES) throw new IllegalStateException("Pack exceeds 80 MB limit");
 
-                long readTotal = 0;
+                long totalRead = 0;
                 MessageDigest md = MessageDigest.getInstance("SHA-256");
                 try (InputStream is = new BufferedInputStream(conn.getInputStream());
-                     FileOutputStream fos = new FileOutputStream(tmpDownload)) {
+                     FileOutputStream fos = new FileOutputStream(tmp)) {
                     byte[] buf = new byte[16384];
                     int n;
                     while ((n = is.read(buf)) != -1) {
-                        readTotal += n;
-                        if (readTotal > MAX_PACK_BYTES) {
-                            throw new IllegalStateException("Voice pack exceeds 80 MB safety limit");
-                        }
+                        if (cancel.get()) throw new InterruptedException("Download cancelled");
+                        totalRead += n;
+                        if (totalRead > MAX_PACK_BYTES) throw new IllegalStateException("Pack exceeds 80 MB limit");
                         md.update(buf, 0, n);
                         fos.write(buf, 0, n);
                         if (contentLen > 0) {
-                            int pct = (int) Math.min(85, (readTotal * 85L) / contentLen);
-                            if (pct != progressPct) {
-                                progressPct = pct;
-                                currentStage = "Downloading " + formatKb(readTotal) + " / " + formatKb(contentLen);
-                                if (cb != null) cb.onProgress(pct, currentStage);
-                            }
+                            int pct = (int) Math.min(85, (totalRead * 85L) / contentLen);
+                            progressMap.put(id, pct);
+                            String st = "Downloading " + formatKb(totalRead) + " / " + formatKb(contentLen);
+                            stageMap.put(id, st);
+                            if (cb != null) cb.onProgress(id, pct, st);
                         }
                     }
                 }
-                if (readTotal <= 0) throw new IllegalStateException("Downloaded file is empty (0 bytes)");
-
+                if (totalRead <= 0) throw new IllegalStateException("Downloaded file is empty (0 bytes)");
                 String actualHex = bytesToHex(md.digest());
                 String want = expectedSha256 == null ? "" : expectedSha256.trim().toLowerCase(Locale.ROOT);
                 if (!want.isEmpty() && !want.equals(actualHex)) {
-                    throw new IllegalStateException("SHA-256 mismatch! Expected " + want.substring(0, Math.min(12, want.length())) + "...");
+                    throw new IllegalStateException("SHA-256 mismatch!");
                 }
+                if (cancel.get()) throw new InterruptedException("Download cancelled");
 
-                progressPct = 90;
-                currentStage = "Verifying & unpacking...";
-                if (cb != null) cb.onProgress(90, currentStage);
+                progressMap.put(id, 90);
+                stageMap.put(id, "Verifying & unpacking...");
+                if (cb != null) cb.onProgress(id, 90, "Verifying & unpacking...");
 
-                if (!stageDir.mkdirs()) throw new IllegalStateException("Cannot create unpack dir");
-                File stageClips = new File(stageDir, CLIPS_DIR_NAME);
-                if (!stageClips.mkdirs()) throw new IllegalStateException("Cannot create clips dir");
-
-                if (looksLikeZip(tmpDownload)) {
-                    JSONArray files = unpackZipSafely(tmpDownload, stageDir, stageClips);
+                File stageClips = new File(stageDir, CLIPS_DIR);
+                if (!stageClips.mkdirs()) throw new IllegalStateException("Cannot create unpack dir");
+                if (looksLikeZip(tmp)) {
+                    JSONArray files = unpackZipSafely(tmp, stageDir, stageClips);
                     if (files.length() == 0) throw new IllegalStateException("Zip contains no audio files");
-                    File existingManifest = new File(stageDir, MANIFEST_FILE);
-                    if (!existingManifest.exists()) {
-                        JSONObject m = new JSONObject();
-                        m.put("version", 1);
-                        m.put("source", "https_download");
-                        m.put("updatedAt", String.valueOf(System.currentTimeMillis()));
-                        m.put("archiveSha256", actualHex);
-                        m.put("files", files);
-                        writeFileText(existingManifest, m.toString(2));
+                    File mf = new File(stageDir, MANIFEST_FILE);
+                    if (!mf.exists()) {
+                        writeFileText(mf, new JSONObject().put("version", 2).put("packId", id)
+                                .put("source", "https_download").put("archiveSha256", actualHex)
+                                .put("updatedAt", String.valueOf(System.currentTimeMillis())).put("files", files).toString(2));
                     }
                 } else {
                     String ext = urlStr.toLowerCase(Locale.ROOT).contains(".mp3") ? ".mp3" : ".wav";
-                    File dest = new File(stageClips, "greet" + ext);
-                    copyFile(tmpDownload, dest);
-                    JSONArray files = new JSONArray();
-                    JSONObject rec = new JSONObject();
-                    rec.put("key", "greet");
-                    rec.put("file", CLIPS_DIR_NAME + "/greet" + ext);
-                    rec.put("size", dest.length());
-                    rec.put("sha256", sha256Hex(dest));
-                    files.put(rec);
-                    JSONObject m = new JSONObject();
-                    m.put("version", 1);
-                    m.put("source", "https_download");
-                    m.put("updatedAt", String.valueOf(System.currentTimeMillis()));
-                    m.put("files", files);
-                    writeFileText(new File(stageDir, MANIFEST_FILE), m.toString(2));
+                    File dst = new File(stageClips, "greet" + ext);
+                    copyFile(tmp, dst);
+                    JSONArray files = new JSONArray().put(new JSONObject().put("key", "greet")
+                            .put("file", CLIPS_DIR + "/greet" + ext).put("size", dst.length()).put("sha256", sha256Hex(dst)));
+                    writeFileText(new File(stageDir, MANIFEST_FILE), new JSONObject().put("version", 2).put("packId", id)
+                            .put("source", "https_download").put("updatedAt", String.valueOf(System.currentTimeMillis()))
+                            .put("files", files).toString(2));
                 }
 
-                deleteRecursive(packDir);
-                if (!packDir.exists() && !packDir.mkdirs()) throw new IllegalStateException("Cannot create pack dir");
-                moveRecursive(stageDir, packDir);
+                File targetDir = getPackDir(id);
+                deleteRecursive(targetDir);
+                if (!targetDir.exists() && !targetDir.mkdirs()) throw new IllegalStateException("Cannot create target dir");
+                moveRecursive(stageDir, targetDir);
                 deleteRecursive(stageDir);
-                tmpDownload.delete();
+                tmp.delete();
 
                 busy.set(false);
-                progressPct = 100;
-                currentStage = "Ready";
-                JSONObject verified = verifyIntegrity();
-                boolean ready = verified.optBoolean("ready", false);
+                progressMap.put(id, 100);
+                stageMap.put(id, "Ready");
+                activatePack(id);
+                JSONObject st = verifyPack(id);
                 if (cb != null) {
-                    cb.onProgress(100, ready ? "Voice pack ready!" : "Verification failed");
-                    cb.onComplete(ready, verified, ready ? "Voice pack downloaded & verified!" : verified.optString("detail"));
+                    cb.onProgress(id, 100, "Verified & activated!");
+                    cb.onComplete(id, st.optBoolean("ready", false), false, st,
+                            (PACK_FEMALE.equals(id) ? "Indian Female" : "Indian Male") + " voice pack downloaded & activated!");
                 }
+            } catch (InterruptedException ce) {
+                deleteRecursive(stageDir); if (tmp.exists()) tmp.delete();
+                busy.set(false); stageMap.put(id, "Cancelled");
+                if (cb != null) cb.onComplete(id, false, true, verifyPack(id), "Download cancelled.");
             } catch (Throwable t) {
-                Log.w(TAG, "Download pack failed: " + t.getMessage());
-                deleteRecursive(stageDir);
-                if (tmpDownload.exists()) tmpDownload.delete();
-                busy.set(false);
-                currentStage = "";
-                if (cb != null) cb.onComplete(false, verifyIntegrity(), "Download failed: " + t.getMessage());
+                deleteRecursive(stageDir); if (tmp.exists()) tmp.delete();
+                busy.set(false); stageMap.put(id, "");
+                if (cb != null) cb.onComplete(id, false, false, verifyPack(id), "Download failed: " + t.getMessage());
             } finally {
                 if (conn != null) conn.disconnect();
             }
-        }, "TalimVoicePackDL").start();
+        }, "TalimVoiceDL_" + id).start();
     }
 
-    public JSONObject clearPack() {
-        deleteRecursive(packDir);
-        return verifyIntegrity();
+    public JSONObject clearPack(String rawPackId) {
+        if (rawPackId == null || rawPackId.isEmpty() || "all".equalsIgnoreCase(rawPackId)) {
+            deleteRecursive(voicesRoot);
+            return verifyAllPacksJson();
+        }
+        deleteRecursive(getPackDir(rawPackId));
+        return verifyAllPacksJson();
     }
 
     private JSONArray unpackZipSafely(File zipFile, File stageDir, File stageClips) throws Exception {
         JSONArray files = new JSONArray();
-        String canonicalBase = stageDir.getCanonicalPath() + File.separator;
+        String base = stageDir.getCanonicalPath() + File.separator;
         try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
-            ZipEntry entry;
-            while ((entry = zis.getNextEntry()) != null) {
-                if (entry.isDirectory()) continue;
-                String name = entry.getName().replace('\\', '/');
+            ZipEntry e;
+            while ((e = zis.getNextEntry()) != null) {
+                if (e.isDirectory()) continue;
+                String name = e.getName().replace('\\', '/');
                 if (name.contains("..")) continue;
-                File target;
                 boolean isAudio = name.endsWith(".wav") || name.endsWith(".mp3") || name.endsWith(".ogg") || name.endsWith(".m4a");
-                if (name.equals(MANIFEST_FILE)) {
-                    target = new File(stageDir, MANIFEST_FILE);
-                } else if (isAudio) {
-                    String base = new File(name).getName();
-                    target = new File(stageClips, base);
-                } else {
-                    continue;
-                }
-                if (!target.getCanonicalPath().startsWith(canonicalBase)) continue;
+                File target = name.equals(MANIFEST_FILE) ? new File(stageDir, MANIFEST_FILE)
+                        : (isAudio ? new File(stageClips, new File(name).getName()) : null);
+                if (target == null || !target.getCanonicalPath().startsWith(base)) continue;
                 try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(target))) {
-                    byte[] buf = new byte[8192];
-                    int n;
+                    byte[] buf = new byte[8192]; int n;
                     while ((n = zis.read(buf)) != -1) bos.write(buf, 0, n);
                 }
                 if (isAudio && target.length() > 0) {
-                    String key = target.getName().replaceFirst("\\.[^.]+$", "");
-                    JSONObject rec = new JSONObject();
-                    rec.put("key", key);
-                    rec.put("file", CLIPS_DIR_NAME + "/" + target.getName());
-                    rec.put("size", target.length());
-                    rec.put("sha256", sha256Hex(target));
-                    files.put(rec);
+                    files.put(new JSONObject().put("key", target.getName().replaceFirst("\\.[^.]+$", ""))
+                            .put("file", CLIPS_DIR + "/" + target.getName())
+                            .put("size", target.length()).put("sha256", sha256Hex(target)));
                 }
                 zis.closeEntry();
             }
@@ -480,96 +481,59 @@ public class VoicePackManager {
 
     private static boolean looksLikeZip(File f) {
         try (FileInputStream fis = new FileInputStream(f)) {
-            byte[] h = new byte[4];
-            return fis.read(h) == 4 && h[0] == 0x50 && h[1] == 0x4B;
-        } catch (Throwable ignored) {
-            return false;
-        }
+            byte[] h = new byte[4]; return fis.read(h) == 4 && h[0] == 0x50 && h[1] == 0x4B;
+        } catch (Throwable ignored) { return false; }
     }
-
-    private static String normalize(String s) {
-        return s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9 ]", "").replaceAll("\\s+", " ").trim();
-    }
-
-    private static String sanitizeRelName(String rel) {
+    private static String normalize(String s) { return s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9 ]", "").replaceAll("\\s+", " ").trim(); }
+    private static String sanitizeRel(String rel) {
         if (rel == null) return "";
-        String clean = rel.replace('\\', '/').trim();
-        if (clean.contains("..") || clean.startsWith("/")) return "";
-        return clean;
+        String c = rel.replace('\\', '/').trim();
+        return (c.contains("..") || c.startsWith("/")) ? "" : c;
     }
-
     private static String sha256Hex(File file) throws Exception {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         try (InputStream is = new BufferedInputStream(new FileInputStream(file))) {
-            byte[] buf = new byte[16384];
-            int n;
+            byte[] buf = new byte[16384]; int n;
             while ((n = is.read(buf)) != -1) md.update(buf, 0, n);
         }
         return bytesToHex(md.digest());
     }
-
-    private static String bytesToHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder(bytes.length * 2);
-        for (byte b : bytes) sb.append(String.format(Locale.ROOT, "%02x", b));
+    private static String bytesToHex(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (byte x : b) sb.append(String.format(Locale.ROOT, "%02x", x));
         return sb.toString();
     }
-
     private static String readFileText(File f) throws Exception {
-        byte[] data = new byte[(int) f.length()];
+        byte[] d = new byte[(int) f.length()];
         try (FileInputStream fis = new FileInputStream(f)) {
-            int offset = 0;
-            while (offset < data.length) {
-                int r = fis.read(data, offset, data.length - offset);
-                if (r < 0) break;
-                offset += r;
-            }
+            int off = 0; while (off < d.length) { int r = fis.read(d, off, d.length - off); if (r < 0) break; off += r; }
         }
-        return new String(data, StandardCharsets.UTF_8);
+        return new String(d, StandardCharsets.UTF_8);
     }
-
-    private static void writeFileText(File f, String text) throws Exception {
-        try (FileOutputStream fos = new FileOutputStream(f)) {
-            fos.write(text.getBytes(StandardCharsets.UTF_8));
+    private static void writeFileText(File f, String t) throws Exception {
+        try (FileOutputStream fos = new FileOutputStream(f)) { fos.write(t.getBytes(StandardCharsets.UTF_8)); }
+    }
+    private static void copyFile(File s, File d) throws Exception {
+        try (InputStream is = new FileInputStream(s); FileOutputStream os = new FileOutputStream(d)) {
+            byte[] b = new byte[16384]; int n; while ((n = is.read(b)) != -1) os.write(b, 0, n);
         }
     }
-
-    private static void copyFile(File src, File dst) throws Exception {
-        try (InputStream is = new FileInputStream(src); FileOutputStream os = new FileOutputStream(dst)) {
-            byte[] buf = new byte[16384];
-            int n;
-            while ((n = is.read(buf)) != -1) os.write(buf, 0, n);
+    private static void moveRecursive(File s, File d) throws Exception {
+        File[] list = s.listFiles(); if (list == null) return;
+        for (File c : list) {
+            File t = new File(d, c.getName());
+            if (c.isDirectory()) { if (!t.exists()) t.mkdirs(); moveRecursive(c, t); }
+            else copyFile(c, t);
         }
     }
-
-    private static void moveRecursive(File src, File dst) throws Exception {
-        File[] children = src.listFiles();
-        if (children == null) return;
-        for (File c : children) {
-            File target = new File(dst, c.getName());
-            if (c.isDirectory()) {
-                if (!target.exists()) target.mkdirs();
-                moveRecursive(c, target);
-            } else {
-                copyFile(c, target);
-            }
-        }
-    }
-
     private static void deleteRecursive(File f) {
         if (f == null || !f.exists()) return;
-        if (f.isDirectory()) {
-            File[] kids = f.listFiles();
-            if (kids != null) {
-                for (File k : kids) deleteRecursive(k);
-            }
-        }
+        if (f.isDirectory()) { File[] k = f.listFiles(); if (k != null) for (File x : k) deleteRecursive(x); }
         f.delete();
     }
-
     private static String formatKb(long bytes) {
-        if (bytes >= 1024L * 1024L) {
-            return String.format(Locale.ROOT, "%.1f MB", bytes / (1024f * 1024f));
-        }
-        return Math.max(1, Math.round(bytes / 1024f)) + " KB";
+        return bytes >= 1024L * 1024L
+                ? String.format(Locale.ROOT, "%.1f MB", bytes / (1024f * 1024f))
+                : Math.max(1, Math.round(bytes / 1024f)) + " KB";
     }
 }

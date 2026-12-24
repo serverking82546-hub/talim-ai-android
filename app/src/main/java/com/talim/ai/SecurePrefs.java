@@ -45,6 +45,13 @@ public class SecurePrefs {
     public static final String K_VOICE_GENDER = "voice_gender";
     public static final String K_VOICE_MUTED = "voice_muted";
     public static final String K_VOICE_PACK_URL = "voice_pack_url";
+    public static final String K_VOICE_PACK_MALE_URL = "voice_pack_male_url";
+    public static final String K_VOICE_PACK_FEMALE_URL = "voice_pack_female_url";
+    public static final String K_ACTIVE_VOICE_PACK = "active_voice_pack"; // indian_male | indian_female
+    public static final String K_WAKE_MODE_ENABLED = "wake_mode_enabled";
+    public static final String K_TERMS_ACCEPTED = "terms_accepted";
+    public static final String K_TERMS_ACCEPTED_AT_MS = "terms_accepted_at_ms";
+    public static final String K_CAMERA_PERM_REQUESTED = "camera_perm_requested";
     public static final String K_USE_VISION_SCREEN = "use_vision_screen";
     public static final String K_WEB_GROUNDING_MODE = "web_grounding_mode"; // auto | on | off
     public static final String K_GITHUB_REPO = "github_repo";

@@ -381,6 +381,16 @@ public class GeminiClient {
         return generateFast(sys, prompt, jpegBase64, "MINIMAL", 420, false, false);
     }
 
+    public GeminiReply analyzeCameraFrame(String question, String jpegBase64) {
+        String userName = prefs.getString(SecurePrefs.K_USER_NAME, "Taleem");
+        String q = (question == null || question.trim().isEmpty())
+                ? "Tum is camera image me kya dekh rahe ho? Short aur clear Hinglish me 2-3 lines me batao."
+                : question.trim();
+        String sys = "You are Talim AI vision assistant for " + userName
+                + ". Describe clearly and concisely (2-3 short sentences) what is visible in the photo in Hinglish/Hindi/English. Never guess passwords/OTPs.";
+        return generateFast(sys, q, jpegBase64, "MINIMAL", 320, false, false);
+    }
+
     public GeminiReply decideScreenAction(
             String goal, TalimAccessibilityService.ScreenSnapshot snapshot, String jpegBase64, List<String> historySteps
     ) {

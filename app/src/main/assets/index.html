@@ -935,6 +935,79 @@
     }
     .toast.show { transform: translateX(-50%) translateY(0); }
 
+    /* Refined Glassmorphism & Older-WebView Safe Fallback */
+    .glass, .glass-strong, .bottom-nav {
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+    }
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      .glass { background: rgba(24, 14, 22, 0.90); }
+      .glass-strong { background: rgba(30, 18, 28, 0.94); }
+      .bottom-nav { background: rgba(18, 10, 16, 0.96); }
+      [data-theme^="light-"] .glass { background: rgba(255, 255, 255, 0.92); }
+      [data-theme^="light-"] .glass-strong { background: rgba(255, 255, 255, 0.96); }
+      [data-theme^="light-"] .bottom-nav { background: rgba(255, 255, 255, 0.96); }
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 200;
+      background: rgba(5, 4, 8, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-sheet {
+      width: 100%;
+      max-width: 420px;
+      max-height: 86vh;
+      overflow-y: auto;
+      padding: 20px;
+      border-radius: 24px;
+    }
+    .cam-banner {
+      position: fixed;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 180;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(220, 38, 38, 0.92);
+      border: 1px solid rgba(255,255,255,0.45);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      display: none;
+      align-items: center;
+      gap: 7px;
+      box-shadow: 0 8px 24px rgba(220,38,38,0.45);
+    }
+    .cam-banner.active { display: flex; }
+    .avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+    .vp-card {
+      padding: 11px;
+      border-radius: 14px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--glass-border);
+      margin-bottom: 10px;
+    }
+    .vp-card.active-pack {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+    .vp-bar-wrap {
+      width: 100%; height: 6px; border-radius: 99px;
+      background: rgba(255,255,255,0.12); overflow: hidden; margin: 7px 0;
+    }
+    .vp-bar {
+      width: 0%; height: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      transition: width 0.2s;
+    }
     .badge-pill {
       display: inline-block;
       padding: 3px 9px;
@@ -950,6 +1023,33 @@
   <div class="mesh-bg"></div>
   <div class="mesh-overlay"></div>
   <div id="toast" class="toast">Ready</div>
+  <div id="cam-active-banner" class="cam-banner">📷 Camera Active — Capturing 1 frame…</div>
+
+  <!-- Terms & Conditions + Permissions Disclosure Modal -->
+  <div id="disclosure-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="glass-strong modal-sheet">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+        <h3 style="font-size:18px; font-weight:800;">Terms &amp; Permissions Disclosure</h3>
+        <span class="badge-pill">Required Once</span>
+      </div>
+      <p style="font-size:12px; color:var(--text-secondary); line-height:1.45; margin-bottom:12px;">
+        Talim AI works locally using your own <b>Google / Gemini API Key</b> (encrypted on this phone with Android Keystore). No account or Supabase key is required. Before activating permissions, please review why each may be requested:
+      </p>
+      <div style="display:flex; flex-direction:column; gap:7px; font-size:12px; line-height:1.38; margin-bottom:14px;">
+        <div class="memory-item" style="margin:0;"><span>🎙️ <b>Microphone</b> — Voice commands, “Talim” wake-word &amp; Hinglish replies.</span></div>
+        <div class="memory-item" style="margin:0;"><span>📷 <b>Camera</b> — Captures a <b>single frame only</b> when you ask (“batao tum kya dekh rahe ho”). Never records silently in background.</span></div>
+        <div class="memory-item" style="margin:0;"><span>🫧 <b>Floating Overlay</b> — Shows the draggable Talim logo orb over other apps.</span></div>
+        <div class="memory-item" style="margin:0;"><span>♿ <b>Accessibility Service</b> — Reads screen text and runs tap/scroll/type/Back/Home actions you request. Pauses safely on OTP, UPI/payment &amp; password screens.</span></div>
+        <div class="memory-item" style="margin:0;"><span>🔔 <b>Notifications &amp; Access</b> — Shows speech controls (Mute/Pause/Stop) and optionally reads incoming messages.</span></div>
+        <div class="memory-item" style="margin:0;"><span>🖼️ <b>Gallery / Photos</b> — Optional profile avatar picker (saved only in app-private storage).</span></div>
+        <div class="memory-item" style="margin:0;"><span>🔋 <b>Battery Optimization</b> — Keeps the Floating Orb responsive in background.</span></div>
+      </div>
+      <p style="font-size:11px; color:var(--text-secondary); line-height:1.4; margin-bottom:14px;">
+        By tapping <b>Accept &amp; Continue</b>, you confirm you understand how Talim AI uses these optional Android permissions and agree to send only the prompts/frames you request to your configured Google Gemini API key.
+      </p>
+      <button class="glass-btn primary" style="width:100%;" onclick="acceptTermsAndContinue()">Accept &amp; Continue</button>
+    </div>
+  </div>
 
   <div class="app-shell">
 
@@ -1005,24 +1105,43 @@
 
       <div>
         <h2 class="login-headline">Smarter Days Begin with<br/>your Personal AI</h2>
-        <p class="login-sub">Voice screen control, cloud memory with Supabase, 7 glass themes & direct Android permissions.</p>
+        <p class="login-sub">API-key-only setup, Indian Male/Female voice packs, camera vision, wake-word & real screen control.</p>
 
         <div class="glass auth-card">
-          <div class="auth-tabs">
-            <button class="auth-tab active" id="tab-login" onclick="switchAuthTab('login')">Login</button>
-            <button class="auth-tab" id="tab-signup" onclick="switchAuthTab('signup')">Create Account</button>
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+            <span style="font-size:13px; font-weight:700;">🔑 Google / Gemini API Key Setup</span>
+            <span class="badge-pill">Only Required Key</span>
           </div>
+          <p style="font-size:11.5px; color:var(--text-secondary); line-height:1.4; margin-bottom:10px;">
+            Paste your Google AI Studio key once. Stored securely in Android Keystore — <b>no Supabase or account login needed</b>.
+          </p>
           <div class="input-group">
-            <label>Email</label>
-            <input type="email" id="auth-email" class="glass-input" placeholder="you@example.com" />
+            <label>Gemini API Key</label>
+            <input type="password" id="onboard-gemini-key" class="glass-input" placeholder="AIza..." oninput="liveCheckOnboardKey()" />
+            <div id="onboard-key-hint" style="font-size:11px; margin-top:4px; color:var(--text-secondary);"></div>
           </div>
-          <div class="input-group">
-            <label>Password</label>
-            <input type="password" id="auth-password" class="glass-input" placeholder="••••••••" />
-          </div>
-          <button class="glass-btn primary" style="width:100%; margin-top:4px;" onclick="handleAuthSubmit()" id="auth-submit-btn">Sign In with Supabase</button>
-          <button class="glass-btn" style="width:100%; margin-top:8px; background:rgba(255,255,255,0.92); color:#111827; font-weight:700;" onclick="handleGoogleSignIn()" id="google-signin-btn">🔵 Continue with Google (Gmail)</button>
-          <button class="glass-btn" style="width:100%; margin-top:8px;" onclick="enterAsGuest()">Get Started (Guest Mode)</button>
+          <button class="glass-btn primary" style="width:100%; margin-top:2px;" onclick="completeApiKeyOnboarding()">Save Key &amp; Continue</button>
+          <button class="glass-btn" style="width:100%; margin-top:8px;" onclick="enterAsGuest()">Skip for Now (Explore App)</button>
+
+          <details style="margin-top:12px; border-top:1px solid var(--glass-border); padding-top:10px;">
+            <summary style="font-size:11.5px; color:var(--text-secondary); cursor:pointer; font-weight:600;">Optional: Cloud Backup &amp; Account Login</summary>
+            <div style="margin-top:10px;">
+              <div class="auth-tabs">
+                <button class="auth-tab active" id="tab-login" onclick="switchAuthTab('login')">Login</button>
+                <button class="auth-tab" id="tab-signup" onclick="switchAuthTab('signup')">Create Account</button>
+              </div>
+              <div class="input-group">
+                <label>Email</label>
+                <input type="email" id="auth-email" class="glass-input" placeholder="you@example.com" />
+              </div>
+              <div class="input-group">
+                <label>Password</label>
+                <input type="password" id="auth-password" class="glass-input" placeholder="••••••••" />
+              </div>
+              <button class="glass-btn primary" style="width:100%; margin-top:4px;" onclick="handleAuthSubmit()" id="auth-submit-btn">Sign In (Optional)</button>
+              <button class="glass-btn" style="width:100%; margin-top:8px; background:rgba(255,255,255,0.92); color:#111827; font-weight:700;" onclick="handleGoogleSignIn()" id="google-signin-btn">🔵 Continue with Google (Optional)</button>
+            </div>
+          </details>
         </div>
       </div>
     </section>
@@ -1162,6 +1281,9 @@
           "Hello! Main Talim AI hoon. Bol kar mujhse phone control karwao ya kuch bhi poocho."
         </div>
         <div class="voice-status" id="voice-status">Tap Talim robot or mic to speak</div>
+        <div style="display:flex; justify-content:center; gap:6px; margin-bottom:8px;">
+          <span class="badge-pill" id="wake-session-badge">STANDBY</span>
+        </div>
 
         <div class="cmd-chips" style="margin-bottom:8px;">
           <button class="cmd-chip" id="voice-gender-btn" onclick="toggleVoiceGender()">🎙️ Voice: Male</button>
@@ -1171,6 +1293,7 @@
           <button class="cmd-chip" onclick="stopSpeaking()">⏹️ Stop</button>
           <button class="cmd-chip" onclick="runDeviceAction('open_youtube')">YouTube</button>
           <button class="cmd-chip" onclick="runDeviceAction('open_whatsapp')">WhatsApp</button>
+          <button class="cmd-chip" onclick="askCameraVisionUI()">📷 See</button>
           <button class="cmd-chip" onclick="runDeviceAction('toggle_torch')">Torch</button>
         </div>
       </div>
@@ -1201,7 +1324,10 @@
 
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; flex-shrink:0;">
         <span style="font-size:11px; color:var(--text-secondary);">Real-time weather, news, scores &amp; prices</span>
-        <button class="badge-pill" id="live-web-btn" style="cursor:pointer; color:var(--text-primary);" onclick="cycleWebGroundingMode()">🌐 Live Web: Auto</button>
+        <div style="display:flex; gap:6px;">
+          <button class="badge-pill" style="cursor:pointer; color:var(--text-primary);" onclick="askCameraVisionUI()">📷 See</button>
+          <button class="badge-pill" id="live-web-btn" style="cursor:pointer; color:var(--text-primary);" onclick="cycleWebGroundingMode()">🌐 Live Web: Auto</button>
+        </div>
       </div>
       <div class="chat-box" id="chat-box"></div>
 
@@ -1313,8 +1439,8 @@
 
       <!-- Profile Editor -->
       <div class="glass" style="padding:16px; margin-bottom:14px;">
-        <div style="display:flex; align-items:center; gap:12px; margin-bottom:12px;">
-          <div class="avatar" style="width:54px; height:54px; background:rgba(15,10,18,0.85);" id="prof-avatar"><svg viewBox="0 0 160 160" width="100%" height="100%" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Talim AI logo" style="display:block; padding:4px;">
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:10px;">
+          <div class="avatar" style="width:58px; height:58px; background:rgba(15,10,18,0.85); cursor:pointer;" id="prof-avatar" onclick="pickGalleryPhotoUI()" title="Tap to pick profile photo"><svg viewBox="0 0 160 160" width="100%" height="100%" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Talim AI logo" style="display:block; padding:4px;">
   <rect x="56" y="16" width="48" height="12" rx="6" fill="var(--accent, #ff424e)"/>
   <rect x="19" y="44" width="12" height="28" rx="5" fill="#CBD5E1"/>
   <rect x="129" y="44" width="12" height="28" rx="5" fill="#CBD5E1"/>
@@ -1345,6 +1471,11 @@
         <div class="input-group">
           <label>Custom Bio / AI Instructions</label>
           <textarea id="edit-bio" class="glass-textarea" rows="2" placeholder="How should Talim talk to you?"></textarea>
+        </div>
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="pickGalleryPhotoUI()">🖼️ Gallery Photo</button>
+          <button class="glass-btn" style="font-size:12px;" onclick="removeGalleryPhotoUI()">Remove</button>
+          <button class="glass-btn" style="font-size:12px;" onclick="openDisclosureModal()">Terms</button>
         </div>
         <button class="glass-btn primary" style="width:100%;" onclick="saveProfile()">Save Profile</button>
       </div>
@@ -1444,41 +1575,59 @@
         </div>
       </div>
 
-      <!-- Voice & Downloadable Offline TTS Pack Card -->
+      <!-- Dual Indian Male & Female Downloadable TTS Voice Packs -->
       <div class="glass" style="padding:16px; margin-bottom:14px;">
         <div class="section-head" style="margin-top:0;">
-          <h4>🔊 Voice &amp; Offline TTS Pack</h4>
-          <span class="badge-pill" id="voice-pack-badge">Missing</span>
+          <h4>🇮🇳 Indian Male &amp; Female Voice Packs</h4>
+          <span class="badge-pill" id="voice-pack-badge">Checking</span>
         </div>
-        <p id="voice-pack-detail" style="font-size:12px; color:var(--text-secondary); margin-bottom:10px; line-height:1.4;">
-          Checking native Android TTS voices and offline pack integrity...
+        <p id="voice-pack-detail" style="font-size:11.5px; color:var(--text-secondary); margin-bottom:10px; line-height:1.4;">
+          Download/cache offline Indian Male or Female voice packs inside <code>files/voices/</code> with SHA-256 verification. Falls back cleanly to native Android TTS.
         </p>
-        <div id="voice-pack-progress-wrap" style="display:none; width:100%; height:6px; border-radius:99px; background:rgba(255,255,255,0.12); overflow:hidden; margin-bottom:10px;">
-          <div id="voice-pack-progress-bar" style="width:0%; height:100%; background:linear-gradient(90deg,var(--accent),var(--accent-2)); transition:width 0.2s;"></div>
+
+        <!-- Indian Male Voice -->
+        <div class="vp-card" id="vp-card-indian_male">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong style="font-size:13px;">🎙️ Indian Male Voice</strong>
+            <span class="badge-pill" id="vp-status-indian_male">Missing</span>
+          </div>
+          <div id="vp-detail-indian_male" style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Not downloaded yet.</div>
+          <div class="vp-bar-wrap" id="vp-wrap-indian_male" style="display:none;"><div class="vp-bar" id="vp-bar-indian_male"></div></div>
+          <input type="text" id="vp-url-indian_male" class="glass-input" style="margin-top:6px; font-size:11.5px; padding:7px 10px;" placeholder="Optional HTTPS .zip/.wav pack URL" />
+          <div style="display:flex; gap:6px; margin-top:7px; flex-wrap:wrap;">
+            <button class="glass-btn primary" style="flex:1; font-size:11.5px; padding:7px 10px;" onclick="downloadOrBuildVoicePack('indian_male')">Download / Build</button>
+            <button class="glass-btn" style="font-size:11.5px; padding:7px 10px;" onclick="activateVoicePackUI('indian_male')">Use</button>
+            <button class="glass-btn" style="font-size:11.5px; padding:7px 10px;" onclick="cancelVoicePackUI('indian_male')">Cancel</button>
+          </div>
         </div>
-        <div style="display:flex; gap:8px; margin-bottom:10px;">
-          <button class="glass-btn primary" style="flex:1; font-size:12px;" onclick="buildOfflineVoicePack()">Build Offline Pack</button>
-          <button class="glass-btn" style="font-size:12px;" onclick="verifyVoicePackNow()">Verify</button>
+
+        <!-- Indian Female Voice -->
+        <div class="vp-card" id="vp-card-indian_female">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong style="font-size:13px;">🎙️ Indian Female Voice</strong>
+            <span class="badge-pill" id="vp-status-indian_female">Missing</span>
+          </div>
+          <div id="vp-detail-indian_female" style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Not downloaded yet.</div>
+          <div class="vp-bar-wrap" id="vp-wrap-indian_female" style="display:none;"><div class="vp-bar" id="vp-bar-indian_female"></div></div>
+          <input type="text" id="vp-url-indian_female" class="glass-input" style="margin-top:6px; font-size:11.5px; padding:7px 10px;" placeholder="Optional HTTPS .zip/.wav pack URL" />
+          <div style="display:flex; gap:6px; margin-top:7px; flex-wrap:wrap;">
+            <button class="glass-btn primary" style="flex:1; font-size:11.5px; padding:7px 10px;" onclick="downloadOrBuildVoicePack('indian_female')">Download / Build</button>
+            <button class="glass-btn" style="font-size:11.5px; padding:7px 10px;" onclick="activateVoicePackUI('indian_female')">Use</button>
+            <button class="glass-btn" style="font-size:11.5px; padding:7px 10px;" onclick="cancelVoicePackUI('indian_female')">Cancel</button>
+          </div>
         </div>
-        <div class="input-group">
-          <label>Optional HTTPS Voice Pack URL (.zip / .wav / .mp3)</label>
-          <input type="text" id="cfg-voice-pack-url" class="glass-input" placeholder="https://example.com/talim-tts-pack.zip" />
-        </div>
-        <div class="input-group">
-          <label>Optional Expected SHA-256 Checksum</label>
-          <input type="text" id="cfg-voice-pack-sha" class="glass-input" placeholder="64-char hex checksum (optional)" />
-        </div>
+
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="downloadVoicePackFromUI()">Download URL</button>
-          <button class="glass-btn" style="font-size:12px;" onclick="openInstallTtsDataUI()">Install Voices</button>
-          <button class="glass-btn" style="font-size:12px;" onclick="openTtsSettingsUI()">TTS Settings</button>
+          <button class="glass-btn" style="flex:1; font-size:11.5px;" onclick="verifyVoicePackNow()">Verify All</button>
+          <button class="glass-btn" style="font-size:11.5px;" onclick="openInstallTtsDataUI()">Install Google Voices</button>
+          <button class="glass-btn" style="font-size:11.5px;" onclick="openTtsSettingsUI()">TTS Settings</button>
         </div>
       </div>
 
-      <!-- Supabase History & GitHub Sync Card -->
+            <!-- Supabase History & GitHub Sync Card -->
       <div class="glass" style="padding:16px; margin-bottom:14px;">
         <div class="section-head" style="margin-top:0;">
-          <h4>☁️ Supabase History &amp; GitHub Sync</h4>
+          <h4>☁️ Optional Cloud Sync (Supabase)</h4>
           <span class="badge-pill" id="cloud-sync-badge">Local Mode</span>
         </div>
         <p style="font-size:12px; color:var(--text-secondary); margin-bottom:10px; line-height:1.4;">
@@ -1552,7 +1701,8 @@
     const ANDROID_PERMISSIONS = [
       { key: "overlay", title: "Display Over Other Apps", desc: "Required for floating Talim Orb on any screen.", action: "openOverlaySettings" },
       { key: "accessibility", title: "Accessibility (Screen Control)", desc: "Lets Talim tap, scroll & control your phone screen by voice.", action: "openAccessibilitySettings" },
-      { key: "microphone", title: "Microphone Access", desc: "Required for live voice commands & talking.", action: "requestMicPermission" },
+      { key: "microphone", title: "Microphone Access", desc: "Required for live voice commands & 'Talim' wake-word.", action: "requestMicPermission" },
+      { key: "camera", title: "Camera Vision (Single-Frame)", desc: "Used ONLY when you ask 'batao tum kya dekh rahe ho'.", action: "requestCameraPermission" },
       { key: "notifications", title: "Notifications", desc: "Allow Talim alerts, timers & background status.", action: "openNotificationSettings" },
       { key: "notif_listener", title: "Notification Access", desc: "Read & reply to incoming WhatsApp/SMS messages.", action: "openNotificationListenerSettings" },
       { key: "battery", title: "Unrestricted Battery", desc: "Keep Talim active in the background without killing.", action: "openBatterySettings" },
@@ -1710,6 +1860,7 @@
       }
       renderAll();
       goScreen("screen-home");
+      maybeShowDisclosure();
       showToast("Welcome to Talim AI!");
     }
 
@@ -2112,6 +2263,14 @@
     }
 
     function openPermissionSettings(perm) {
+      if (perm.key === "camera") {
+        if (isNativeBridgeLive() && window.AndroidBridge.requestCameraPermission) {
+          window.AndroidBridge.requestCameraPermission();
+          setTimeout(window.refreshNativeStatus, 700);
+          return showToast("Requesting Camera permission...");
+        }
+        return showToast("Camera vision requires the Android APK.");
+      }
       if (perm.key === "microphone" && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         navigator.mediaDevices.getUserMedia({ audio: true })
           .then(() => {
@@ -2247,20 +2406,27 @@
 
     function toggleVoiceGender() {
       voiceGender = voiceGender === "male" ? "female" : "male";
+      const packId = voiceGender === "female" ? "indian_female" : "indian_male";
+      if (isNativeBridgeLive() && window.AndroidBridge.activateVoicePack) {
+        try { window.AndroidBridge.activateVoicePack(packId); } catch (e) {}
+      }
       saveVoicePrefs();
-      showToast("Voice switched to " + voiceGender.toUpperCase());
-      speakText(voiceGender === "male" ? "Main Talim AI hoon, male voice active hai." : "Main Talim AI hoon, female voice active hai.");
+      showToast("Voice switched to Indian " + voiceGender.toUpperCase());
+      speakText(voiceGender === "male" ? "Main Talim AI hoon, Indian male voice active hai." : "Main Talim AI hoon, Indian female voice active hai.");
     }
 
     function toggleAlwaysOnMic() {
       alwaysOnMic = !alwaysOnMic;
       saveVoicePrefs();
+      if (isNativeBridgeLive() && window.AndroidBridge.setWakeModeEnabled) {
+        window.AndroidBridge.setWakeModeEnabled(alwaysOnMic);
+        showToast(alwaysOnMic ? "Wake Mode ON — bolo 'Talim' (band: 'ab tum ja sakte ho')" : "Wake Mode OFF");
+        return;
+      }
       if (alwaysOnMic) {
-        callAndroidBridge("setBackgroundMicEnabled", "true");
-        showToast("Talim continuous mic ON (Hey Talim / Hey Server)");
+        showToast("Talim continuous mic ON");
         startGeminiMic(true);
       } else {
-        callAndroidBridge("setBackgroundMicEnabled", "false");
         showToast("Continuous mic OFF");
         stopGeminiMic();
       }
@@ -2519,6 +2685,19 @@
       document.getElementById("voice-status").textContent = "Thinking...";
       addHistory(text, "voice");
 
+      // Explicit dismiss phrases exit ACTIVE_SESSION -> STANDBY
+      if (/(ab\s+)?tum\s+ja\s+sakte\s+ho|ab\s+ja\s+sakte\s+ho|bye\s+talim|so\s+jao|sleep\s+mode|अब\s+तुम\s+जा\s+सकते\s+हो|तुम\s+जा\s+सकते\s+हो/i.test(text)) {
+        if (isNativeBridgeLive() && window.AndroidBridge.exitWakeSession) window.AndroidBridge.exitWakeSession();
+        return replyVoice("Theek hai, zaroorat ho to Talim bol kar bula lena.");
+      }
+
+      // Camera Vision ("batao tum kya dekh rahe ho", "camera se dekho", "what do you see")
+      if (/batao\s+tum\s+kya\s+dekh|kya\s+dekh\s+rahe\s+ho|camera\s+se\s+dekho|camere\s+se\s+dekho|what\s+do\s+you\s+see|what\s+are\s+you\s+seeing|look\s+at\s+this|front\s+camera|क्या\s+देख\s+रहे\s+हो|कैमर[ेा]\s+से\s+देखो/i.test(text)) {
+        const useFront = /front|selfie|mujhe\s+dekho|aage\s+wala|फ्रंट|सेल्फी/i.test(text);
+        askCameraVisionUI(text, useFront);
+        return;
+      }
+
       // Zero-tap native voice app launch (Hindi / Devanagari / Hinglish / English + fuzzy PackageManager match)
       if (isNativeBridgeLive() && window.AndroidBridge.launchAppByVoiceJson) {
         try {
@@ -2771,7 +2950,7 @@
     }
 
     function renderProfile() {
-      // Keep bundled brand robot logo inside avatar rings (never replace with a letter monogram)
+      applyProfileAvatar(window._cachedAvatarDataUrl || "");
       document.getElementById("dash-name").textContent = "Hello, " + state.profile.name;
       document.getElementById("dash-location").textContent = state.profile.location + " ▾";
       document.getElementById("prof-title").textContent = state.profile.name;
@@ -2891,6 +3070,13 @@
 
     function handleDiagnosticFix(fixType) {
       switch (fixType) {
+        case "open_disclosure": return openDisclosureModal();
+        case "request_camera":
+          if (isNativeBridgeLive() && window.AndroidBridge.requestCameraPermission) window.AndroidBridge.requestCameraPermission();
+          else showToast("Camera permission requires Android APK.");
+          return;
+        case "build_male_voice": goScreen("screen-profile"); return downloadOrBuildVoicePack("indian_male");
+        case "build_female_voice": goScreen("screen-profile"); return downloadOrBuildVoicePack("indian_female");
         case "open_gemini_vault": return focusVaultField("cfg-gemini");
         case "open_supabase_vault": return focusVaultField("cfg-sb-url");
         case "request_mic": return callAndroidBridge("requestMicPermission") || openPermissionSettings(ANDROID_PERMISSIONS.find(x => x.key === "microphone"));
@@ -3177,52 +3363,229 @@
       } catch (e) {}
     }
 
-    function updateVoicePackUI(voiceStatus) {
-      if (!voiceStatus) return;
-      const pack = voiceStatus.pack || voiceStatus;
-      const badge = document.getElementById("voice-pack-badge");
-      const detail = document.getElementById("voice-pack-detail");
-      if (badge) badge.textContent = pack.status || "Missing";
-      if (detail) {
-        const ttsTxt = voiceStatus.ttsState
-          ? `TTS: ${voiceStatus.ttsState} (hi:${voiceStatus.hiVoiceCount ?? 0}, en:${voiceStatus.enVoiceCount ?? 0}) · `
-          : "";
-        detail.textContent = ttsTxt + (pack.detail || "No offline voice pack built/downloaded yet.");
-      }
+    const _BRAND_AVATAR_SVG = document.getElementById("dash-avatar")?.innerHTML || "";
+
+    function applyProfileAvatar(dataUrl) {
+      window._cachedAvatarDataUrl = dataUrl || "";
+      ["dash-avatar", "prof-avatar"].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (dataUrl && dataUrl.startsWith("data:image/")) {
+          el.innerHTML = `<img src="${dataUrl}" alt="Profile Photo" />`;
+        } else if (_BRAND_AVATAR_SVG) {
+          el.innerHTML = _BRAND_AVATAR_SVG;
+        }
+      });
     }
 
-    window.onNativeVoicePackEvent = function(ev) {
-      const wrap = document.getElementById("voice-pack-progress-wrap");
-      const bar = document.getElementById("voice-pack-progress-bar");
-      const detail = document.getElementById("voice-pack-detail");
-      if (ev.type === "progress") {
-        if (wrap) wrap.style.display = "block";
-        if (bar) bar.style.width = (ev.progress || 0) + "%";
-        if (detail) detail.textContent = ev.stage || (`Working ${ev.progress || 0}%`);
-      } else if (ev.type === "complete") {
-        if (wrap) wrap.style.display = "none";
-        if (ev.pack) updateVoicePackUI({ pack: ev.pack });
-        showToast(ev.message || (ev.ok ? "Voice pack ready!" : "Voice pack failed"));
+    window.onNativeProfilePhoto = function(ev) {
+      if (ev && ev.ok && ev.dataUrl) {
+        applyProfileAvatar(ev.dataUrl);
+        showToast(ev.message || "Profile photo saved!");
+      } else if (ev && ev.message) {
+        showToast(ev.message);
       }
     };
 
-    function buildOfflineVoicePack() {
-      if (!isNativeBridgeLive() || !window.AndroidBridge.buildOfflineVoicePackAsync) {
-        return showToast("Offline TTS pack builder requires Android APK.");
+    function pickGalleryPhotoUI() {
+      if (isNativeBridgeLive() && window.AndroidBridge.pickProfilePhoto) {
+        window.AndroidBridge.pickProfilePhoto();
+      } else {
+        showToast("Gallery avatar picker requires the Android APK.");
       }
-      showToast("Building verified offline voice pack...");
-      window.AndroidBridge.buildOfflineVoicePackAsync();
     }
 
-    function downloadVoicePackFromUI() {
-      const url = (document.getElementById("cfg-voice-pack-url")?.value || "").trim();
-      const sha = (document.getElementById("cfg-voice-pack-sha")?.value || "").trim();
-      if (!url.startsWith("https://")) return showToast("Enter a valid https:// voice pack URL.");
-      if (!isNativeBridgeLive() || !window.AndroidBridge.downloadVoicePackAsync) {
-        return showToast("Voice pack download requires Android APK.");
+    function removeGalleryPhotoUI() {
+      if (isNativeBridgeLive() && window.AndroidBridge.removeProfilePhoto) {
+        window.AndroidBridge.removeProfilePhoto();
       }
-      window.AndroidBridge.downloadVoicePackAsync(url, sha);
+      applyProfileAvatar("");
+      showToast("Profile avatar reset to Talim logo.");
     }
+
+    // ---- API-Key-Only Onboarding & Terms Disclosure ----
+    function liveCheckOnboardKey() {
+      const k = (document.getElementById("onboard-gemini-key")?.value || "").trim();
+      const hint = document.getElementById("onboard-key-hint");
+      if (!hint) return;
+      if (!k) { hint.textContent = ""; return; }
+      if (k.startsWith("Alza")) { hint.textContent = "⚠️ Typo: 'Alza...' mila — capital I se 'AIza...' likho."; hint.style.color = "#fbbf24"; return; }
+      if (!k.startsWith("AIza") || k.length < 30) { hint.textContent = "⚠️ Key usually starts with 'AIza...' (~39 chars)."; hint.style.color = "#fbbf24"; return; }
+      hint.textContent = "✓ Key format looks good!"; hint.style.color = "#86efac";
+    }
+
+    function completeApiKeyOnboarding() {
+      const k = (document.getElementById("onboard-gemini-key")?.value || "").trim();
+      if (!k) return showToast("Google / Gemini API key enter karo.");
+      if (k.startsWith("Alza")) return showToast("Typo detected: 'Alza...' ki jagah 'AIza...' (capital I) daalo.");
+      TALIM_CONFIG.GEMINI_API_KEY = k;
+      localStorage.setItem("talim_ai_keys_v1", JSON.stringify({
+        GEMINI_API_KEY: TALIM_CONFIG.GEMINI_API_KEY,
+        GEMINI_MODEL: TALIM_CONFIG.GEMINI_MODEL,
+        SUPABASE_URL: TALIM_CONFIG.SUPABASE_URL,
+        SUPABASE_ANON_KEY: TALIM_CONFIG.SUPABASE_ANON_KEY
+      }));
+      if (isNativeBridgeLive() && window.AndroidBridge.saveGeminiApiKey) {
+        try {
+          const r = JSON.parse(window.AndroidBridge.saveGeminiApiKey(k, TALIM_CONFIG.GEMINI_MODEL));
+          if (!r.ok) return showToast(r.error || "Invalid key.");
+        } catch (e) {}
+      }
+      renderProfile();
+      goScreen("screen-home");
+      maybeShowDisclosure();
+      showToast("API key saved securely!");
+    }
+
+    function isTermsAcceptedLocal() {
+      if (isNativeBridgeLive() && window.AndroidBridge.isTermsAccepted) {
+        try { return !!window.AndroidBridge.isTermsAccepted(); } catch (e) {}
+      }
+      return localStorage.getItem("talim_terms_accepted_v1") === "true";
+    }
+
+    function openDisclosureModal() {
+      document.getElementById("disclosure-modal")?.classList.add("open");
+    }
+
+    function maybeShowDisclosure() {
+      if (!isTermsAcceptedLocal()) openDisclosureModal();
+    }
+
+    function acceptTermsAndContinue() {
+      localStorage.setItem("talim_terms_accepted_v1", "true");
+      if (isNativeBridgeLive() && window.AndroidBridge.acceptTermsDisclosure) {
+        window.AndroidBridge.acceptTermsDisclosure();
+      }
+      document.getElementById("disclosure-modal")?.classList.remove("open");
+      showToast("Terms & Permissions Disclosure accepted ✓");
+      scheduleAutoRescan("terms");
+    }
+
+    // ---- Camera Vision ----
+    window.onNativeCameraState = function(st) {
+      const b = document.getElementById("cam-active-banner");
+      if (b) {
+        b.classList.toggle("active", !!(st && st.active));
+        if (st && st.active) b.textContent = `📷 Camera Active (${st.facing || "rear"}) — Capturing 1 frame…`;
+      }
+    };
+
+    window.onNativeCameraResult = function(res) {
+      document.getElementById("cam-active-banner")?.classList.remove("active");
+      if (!res || !res.ok) {
+        const msg = res?.error || "Camera vision unavailable.";
+        showToast(msg);
+        replyVoice(msg);
+        return;
+      }
+      const txt = res.text || "Frame captured.";
+      state.messages.push({ role: "ai", text: "📷 " + txt, meta: `${res.latencyMs || 0}ms · ${res.facing || "rear"} camera · ${res.model || "Gemini"}` });
+      saveLocalState();
+      renderChat();
+      replyVoice(txt);
+    };
+
+    function askCameraVisionUI(question = "", useFront = false) {
+      if (!isNativeBridgeLive() || !window.AndroidBridge.captureAndAnalyzeCameraAsync) {
+        return showToast("Camera vision requires the Android APK.");
+      }
+      showToast("Opening " + (useFront ? "front" : "rear") + " camera for 1 frame…");
+      window.AndroidBridge.captureAndAnalyzeCameraAsync(question || "", !!useFront);
+    }
+
+    // ---- "Talim" Wake-Word Session Events ----
+    window.onNativeWakeEvent = function(ev) {
+      if (!ev) return;
+      const badge = document.getElementById("wake-session-badge");
+      if (ev.type === "state") {
+        if (badge) {
+          badge.textContent = ev.sessionState === "ACTIVE_SESSION" ? "🟢 ACTIVE_SESSION" : (ev.wakeEnabled ? "STANDBY (Listening 'Talim')" : "STANDBY");
+        }
+      } else if (ev.type === "command" && ev.text) {
+        const tr = document.getElementById("voice-transcript");
+        if (tr) tr.textContent = '"' + ev.text + '"';
+        processCommand(ev.text);
+      } else if (ev.type === "dismissed") {
+        if (badge) badge.textContent = "STANDBY";
+      }
+    };
+
+    // ---- Dual Indian Male & Female Voice Packs ----
+    function updateVoicePackUI(voiceStatus) {
+      if (!voiceStatus) return;
+      const packs = voiceStatus.pack || voiceStatus;
+      const activeId = voiceStatus.activePack || packs.activePack || "indian_male";
+      const topBadge = document.getElementById("voice-pack-badge");
+      const topDetail = document.getElementById("voice-pack-detail");
+      if (topBadge) topBadge.textContent = (activeId === "indian_female" ? "Female" : "Male") + " · " + (packs.status || "Missing");
+      if (topDetail && voiceStatus.ttsState) {
+        topDetail.textContent = `Android TTS: ${voiceStatus.ttsState} (hi:${voiceStatus.hiVoiceCount ?? 0}, en:${voiceStatus.enVoiceCount ?? 0}) · Stored in files/voices/`;
+      }
+      ["indian_male", "indian_female"].forEach(id => {
+        const p = packs[id];
+        if (!p) return;
+        const card = document.getElementById("vp-card-" + id);
+        const st = document.getElementById("vp-status-" + id);
+        const dt = document.getElementById("vp-detail-" + id);
+        const urlEl = document.getElementById("vp-url-" + id);
+        if (card) card.classList.toggle("active-pack", activeId === id);
+        if (st) st.textContent = p.status || "Missing";
+        if (dt) dt.textContent = p.detail || "";
+        if (urlEl && !urlEl.value && p.url) urlEl.value = p.url;
+      });
+    }
+
+    window.onNativeVoicePackEvent = function(ev) {
+      const id = ev.packId || "indian_male";
+      const wrap = document.getElementById("vp-wrap-" + id);
+      const bar = document.getElementById("vp-bar-" + id);
+      const dt = document.getElementById("vp-detail-" + id);
+      const st = document.getElementById("vp-status-" + id);
+      if (ev.type === "progress") {
+        if (wrap) wrap.style.display = "block";
+        if (bar) bar.style.width = (ev.progress || 0) + "%";
+        if (st) st.textContent = (ev.progress || 0) + "%";
+        if (dt) dt.textContent = ev.stage || "Working...";
+      } else if (ev.type === "complete") {
+        if (wrap) wrap.style.display = "none";
+        if (ev.all) updateVoicePackUI({ pack: ev.all, activePack: ev.all.activePack });
+        showToast(ev.message || (ev.ok ? "Voice pack verified!" : "Voice pack incomplete"));
+      }
+    };
+
+    function downloadOrBuildVoicePack(packId) {
+      if (!isNativeBridgeLive()) return showToast("Voice pack download requires the Android APK.");
+      const url = (document.getElementById("vp-url-" + packId)?.value || "").trim();
+      if (url.startsWith("https://") && window.AndroidBridge.downloadVoicePackByIdAsync) {
+        window.AndroidBridge.downloadVoicePackByIdAsync(packId, url, "");
+        return showToast("Downloading " + packId.replace("_", " ") + " pack...");
+      }
+      if (window.AndroidBridge.buildVoicePackAsync) {
+        window.AndroidBridge.buildVoicePackAsync(packId);
+        showToast("Caching verified " + packId.replace("_", " ") + " pack from Android TTS...");
+      }
+    }
+
+    function activateVoicePackUI(packId) {
+      if (!isNativeBridgeLive() || !window.AndroidBridge.activateVoicePack) return;
+      try {
+        const st = JSON.parse(window.AndroidBridge.activateVoicePack(packId));
+        voiceGender = packId === "indian_female" ? "female" : "male";
+        saveVoicePrefs();
+        updateVoicePackUI(st);
+        showToast((packId === "indian_female" ? "Indian Female" : "Indian Male") + " voice activated!");
+      } catch (e) {}
+    }
+
+    function cancelVoicePackUI(packId) {
+      if (isNativeBridgeLive() && window.AndroidBridge.cancelVoicePack) {
+        window.AndroidBridge.cancelVoicePack(packId);
+        showToast("Cancelling " + packId.replace("_", " ") + "…");
+      }
+    }
+
+    function buildOfflineVoicePack() { return downloadOrBuildVoicePack(voiceGender === "female" ? "indian_female" : "indian_male"); }
 
     function verifyVoicePackNow() {
       if (!isNativeBridgeLive() || !window.AndroidBridge.verifyVoicePackIntegrityJson) {
@@ -3288,14 +3651,23 @@
         window.onNativePlaybackState(vs);
         const vpUrlEl = document.getElementById("cfg-voice-pack-url");
         const defs = JSON.parse(window.AndroidBridge.getStoredConfigDefaultsJson());
-        if (vpUrlEl && defs.voicePackUrl) vpUrlEl.value = defs.voicePackUrl;
+        if (window.AndroidBridge.getProfilePhotoDataUrl) {
+          applyProfileAvatar(window.AndroidBridge.getProfilePhotoDataUrl());
+        }
         const fBtn = document.getElementById("sb-flush-btn");
         if (fBtn) fBtn.textContent = `Sync Queue (${defs.pendingSyncCount || 0})`;
         if (defs.webGroundingMode) { webGroundingMode = defs.webGroundingMode; updateWebGroundingChip(); }
-        if (defs.authSession && defs.authSession.signedIn) {
-          currentUser = { id: defs.authSession.userId, email: defs.authSession.email };
-          updateAccountEmailUI(defs.authSession.email || "");
+        const obKey = document.getElementById("onboard-gemini-key");
+        if (obKey && TALIM_CONFIG.GEMINI_API_KEY) obKey.value = TALIM_CONFIG.GEMINI_API_KEY;
+        const wb = document.getElementById("wake-session-badge");
+        if (wb) wb.textContent = defs.wakeSessionState === "ACTIVE_SESSION" ? "🟢 ACTIVE_SESSION" : (defs.wakeModeEnabled ? "STANDBY (Listening 'Talim')" : "STANDBY");
+        if (defs.hasGeminiKey || (defs.authSession && defs.authSession.signedIn)) {
+          if (defs.authSession && defs.authSession.signedIn) {
+            currentUser = { id: defs.authSession.userId, email: defs.authSession.email };
+            updateAccountEmailUI(defs.authSession.email || "");
+          }
           goScreen("screen-home");
+          if (!defs.termsAccepted) openDisclosureModal();
         }
       } catch (e) {}
       setTimeout(() => runSelfScan({ verifyNetwork: false, silent: true }), 450);

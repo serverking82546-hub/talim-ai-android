@@ -1,5 +1,7 @@
 package com.talim.ai;
 
+import android.Manifest;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -13,9 +15,12 @@ import java.util.Locale;
 import javax.net.ssl.HttpsURLConnection;
 
 /**
- * Real, live-only Self-Scan & Auto-Repair Diagnostic Engine.
- * Zero static/mock errors: checks live APIs (optional), live Accessibility/NotificationListener
- * service instances, real OS permissions, TTS engine state, and voice-pack SHA-256 integrity.
+ * Live-only Self-Scan & Auto-Repair Diagnostic Engine (API-Key-Only mode!):
+ * - Google/Gemini API key is the ONLY required credential (Supabase is strictly optional —
+ *   NEVER flags "Supabase missing" when unconfigured!).
+ * - Audits: API key (+ Alza/AIza typo + live check), Terms & Permissions consent,
+ *   Microphone, Camera, TTS engine + Indian Male/Female voice packs, Overlay/Orb,
+ *   and live AccessibilityService instance (Screen Reading vs Screen Control separately).
  */
 public class DiagnosticEngine {
 
@@ -39,10 +44,6 @@ public class DiagnosticEngine {
         this.voicePack = voicePack;
     }
 
-    /**
-     * Checks Gemini API key format (catching empty, placeholders, and Alza vs AIza typo)
-     * plus optional lightweight GET /v1beta/models?pageSize=1 live verification.
-     */
     public JSONObject checkGeminiKey(boolean verifyNetwork) {
         JSONObject out = new JSONObject();
         try {
@@ -51,44 +52,33 @@ public class DiagnosticEngine {
             key = key.trim();
 
             if (key.isEmpty()) {
-                out.put("status", "Missing");
-                out.put("ok", false);
-                out.put("detail", "Gemini API Key missing — Vault me apni key add karo.");
-                out.put("fixType", "open_gemini_vault");
-                return out;
+                return out.put("status", "Missing").put("ok", false)
+                        .put("detail", "Google / Gemini API Key missing — onboarding ya Vault me add karo.")
+                        .put("fixType", "open_gemini_vault");
             }
             String low = key.toLowerCase(Locale.ROOT);
             if (low.contains("your") || low.contains("placeholder") || low.contains("demo")
                     || low.contains("paste") || low.contains("xxx") || key.equals("AIza...")) {
-                out.put("status", "Format Warning");
-                out.put("ok", false);
-                out.put("detail", "Gemini API Key placeholder lag rahi hai — real Google AI Studio key paste karo.");
-                out.put("fixType", "open_gemini_vault");
-                return out;
+                return out.put("status", "Format Warning").put("ok", false)
+                        .put("detail", "API Key placeholder lag rahi hai — real Google AI Studio key daalo.")
+                        .put("fixType", "open_gemini_vault");
             }
             if (key.startsWith("Alza")) {
-                out.put("status", "Format Warning");
-                out.put("ok", false);
-                out.put("detail", "Typo detected: 'Alza...' (lowercase L) mila — Gemini key 'AIza...' (capital I) se start hoti hai.");
-                out.put("fixType", "open_gemini_vault");
-                return out;
+                return out.put("status", "Format Warning").put("ok", false)
+                        .put("detail", "Typo detected: 'Alza...' (lowercase L) mila — Gemini key 'AIza...' (capital I) se start hoti hai.")
+                        .put("fixType", "open_gemini_vault");
             }
             if (!key.startsWith("AIza") || key.length() < 30) {
-                out.put("status", "Format Warning");
-                out.put("ok", false);
-                out.put("detail", "Unusual Gemini key format (expected 'AIza...' ~39 chars). Please double-check.");
-                out.put("fixType", "open_gemini_vault");
-                return out;
+                return out.put("status", "Format Warning").put("ok", false)
+                        .put("detail", "Unusual Gemini key format (expected 'AIza...' ~39 chars).")
+                        .put("fixType", "open_gemini_vault");
             }
 
             if (!verifyNetwork) {
-                out.put("status", "OK");
-                out.put("ok", true);
-                out.put("detail", "Gemini key format OK (" + key.length() + " chars).");
-                return out;
+                return out.put("status", "OK").put("ok", true)
+                        .put("detail", "Gemini API Key format OK (" + key.length() + " chars).");
             }
 
-            // Lightweight live key check (zero token generation cost)
             HttpsURLConnection conn = null;
             try {
                 URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1");
@@ -100,38 +90,32 @@ public class DiagnosticEngine {
                 int code = conn.getResponseCode();
                 out.put("httpCode", code);
                 if (code >= 200 && code < 300) {
-                    out.put("status", "OK");
-                    out.put("ok", true);
-                    out.put("detail", "Gemini API Key live verified (HTTP " + code + ", model=" + prefs.getGeminiModel() + ").");
+                    return out.put("status", "OK").put("ok", true)
+                            .put("detail", "Gemini API Key live verified (HTTP " + code + ", model=" + prefs.getGeminiModel() + ").");
                 } else if (code == 400 || code == 401 || code == 403) {
-                    out.put("status", "Auth Failed");
-                    out.put("ok", false);
-                    out.put("detail", "Gemini API rejected key (HTTP " + code + "): " + readSnippet(conn));
-                    out.put("fixType", "open_gemini_vault");
+                    return out.put("status", "Auth Failed").put("ok", false)
+                            .put("detail", "Gemini API rejected key (HTTP " + code + "): " + readSnippet(conn))
+                            .put("fixType", "open_gemini_vault");
                 } else {
-                    out.put("status", "Format Warning");
-                    out.put("ok", false);
-                    out.put("detail", "Gemini reachable but returned HTTP " + code + ".");
-                    out.put("fixType", "open_gemini_vault");
+                    return out.put("status", "Format Warning").put("ok", false)
+                            .put("detail", "Gemini returned HTTP " + code + ".")
+                            .put("fixType", "open_gemini_vault");
                 }
             } catch (Throwable t) {
-                // Offline shouldn't falsely say invalid format
-                out.put("status", "Unreachable");
-                out.put("ok", false);
-                out.put("detail", "Format valid, but offline/unreachable to verify live: " + t.getMessage());
-                out.put("fixType", "open_gemini_vault");
+                return out.put("status", "Unreachable").put("ok", false)
+                        .put("detail", "Format valid, but offline/unreachable: " + t.getMessage())
+                        .put("fixType", "open_gemini_vault");
             } finally {
                 if (conn != null) conn.disconnect();
             }
-        } catch (Exception ignored) {}
-        return out;
+        } catch (Exception ignored) { return out; }
     }
 
     public JSONObject runFullScan(boolean verifyNetwork) {
         JSONObject report = new JSONObject();
         JSONArray issues = new JSONArray();
         try {
-            // 1. Gemini API Key
+            // 1. Required: Gemini API Key
             JSONObject geminiRes = checkGeminiKey(verifyNetwork);
             report.put("gemini", geminiRes);
             if (!geminiRes.optBoolean("ok", false)) {
@@ -141,35 +125,56 @@ public class DiagnosticEngine {
                         "open_gemini_vault", "Fix Key");
             }
 
-            // 2. Supabase Config & Reachability
-            JSONObject sbRes = supabase.testConnection(verifyNetwork);
-            sbRes.put("pendingCount", supabase.getPendingQueue().length());
-            report.put("supabase", sbRes);
-            if (!sbRes.optBoolean("valid", false)) {
-                addIssue(issues, "Supabase", "SUPABASE_" + sbRes.optString("status").toUpperCase(Locale.ROOT).replace(' ', '_'),
-                        sbRes.optString("status"), sbRes.optString("detail"),
-                        "warning", "open_supabase_vault", "Configure");
+            // 2. Terms & Permissions Disclosure consent
+            boolean termsOk = prefs.getBoolean(SecurePrefs.K_TERMS_ACCEPTED, false);
+            report.put("termsAccepted", termsOk);
+            if (!termsOk) {
+                addIssue(issues, "Consent", "TERMS_PENDING", "Pending",
+                        "Terms & Permissions Disclosure accept karna baaki hai.",
+                        "warning", "open_disclosure", "Review & Accept");
             }
 
-            // 3. Permissions & Live Services
+            // 3. Optional Supabase — ONLY check if user actually configured URL or key!
+            if (supabase.isConfigured()) {
+                JSONObject sbRes = supabase.testConnection(verifyNetwork);
+                sbRes.put("pendingCount", supabase.getPendingQueue().length());
+                report.put("supabase", sbRes);
+                if (!sbRes.optBoolean("valid", false)) {
+                    addIssue(issues, "Cloud Sync (Opt)", "SUPABASE_" + sbRes.optString("status").toUpperCase(Locale.ROOT).replace(' ', '_'),
+                            sbRes.optString("status"), sbRes.optString("detail"),
+                            "info", "open_supabase_vault", "Configure");
+                }
+            } else {
+                report.put("supabase", new JSONObject().put("status", "Optional / Off").put("valid", true)
+                        .put("detail", "Local-only API key mode active (cloud sync optional).").put("pendingCount", 0));
+            }
+
+            // 4. Permissions & Live Services
             JSONObject perms = device.getPermissionStatusJson();
+            boolean camOk = device.hasPermission(Manifest.permission.CAMERA);
+            perms.put("camera", camOk);
             report.put("permissions", perms);
 
             JSONObject screenCaps = TalimAccessibilityService.getCapabilitiesReport(device);
             report.put("screen", screenCaps);
 
             if (!perms.optBoolean("microphone", false)) {
-                addIssue(issues, "Permission", "MIC_OFF", "Missing",
-                        "Microphone permission OFF — voice commands won't listen.",
+                addIssue(issues, "Microphone", "MIC_OFF", "Missing",
+                        "Microphone permission OFF — voice commands & Talim wake-word ke liye allow karo.",
                         "error", "request_mic", "Allow");
+            }
+            if (!camOk) {
+                addIssue(issues, "Camera Vision", "CAMERA_OFF", "Missing",
+                        "Camera permission OFF — 'batao tum kya dekh rahe ho' feature ke liye allow karo.",
+                        "warning", "request_camera", "Allow");
             }
             if (!perms.optBoolean("overlay", false)) {
                 addIssue(issues, "Overlay", "OVERLAY_OFF", "Missing",
-                        "Display Over Other Apps OFF — required for Floating Orb.",
+                        "Display Over Other Apps OFF — Floating Talim Orb ke liye enable karo.",
                         "warning", "open_overlay", "Turn ON");
             } else if (!perms.optBoolean("orb_running", false)) {
                 addIssue(issues, "Overlay", "ORB_STOPPED", "Stopped",
-                        "Floating Orb permission granted, but orb is currently stopped.",
+                        "Floating Orb permission ON hai — tap Start Orb to launch.",
                         "info", "start_orb", "Start Orb");
             }
 
@@ -179,8 +184,8 @@ public class DiagnosticEngine {
                 addIssue(issues, "Screen Control", accInSettings ? "ACCESSIBILITY_UNBOUND" : "ACCESSIBILITY_OFF",
                         accInSettings ? "Disconnected" : "OFF",
                         accInSettings
-                                ? "Accessibility enabled in Settings, but service instance is NOT connected (toggle OFF/ON or allow restricted settings)."
-                                : "Accessibility Service OFF — required for screen reading & touch control.",
+                                ? "Accessibility Settings me ON hai, par live service connected nahi hai (OFF/ON toggle ya Restricted Settings allow karo)."
+                                : "Accessibility Service OFF — screen reading & control ke liye ON karo.",
                         "error", "open_accessibility", "Open Settings");
             } else {
                 JSONObject ctrl = screenCaps.optJSONObject("control");
@@ -192,83 +197,62 @@ public class DiagnosticEngine {
             }
 
             if (!perms.optBoolean("notifications", false)) {
-                addIssue(issues, "Permission", "NOTIF_OFF", "Missing",
-                        "Post Notifications permission OFF — foreground orb status hidden.",
-                        "warning", "open_notif_settings", "Allow");
-            }
-            boolean nlSettings = perms.optBoolean("notif_listener_enabled", false);
-            boolean nlLive = perms.optBoolean("notif_listener_connected", false);
-            if (!nlLive) {
-                addIssue(issues, "Notifications", nlSettings ? "NL_UNBOUND" : "NL_OFF",
-                        nlSettings ? "Disconnected" : "OFF",
-                        nlSettings
-                                ? "Notification Access ON in Settings, but listener not connected yet."
-                                : "Notification Access OFF — needed to read/reply to WhatsApp & SMS.",
-                        "info", "open_notif_listener", "Turn ON");
+                addIssue(issues, "Notifications", "NOTIF_OFF", "Missing",
+                        "Notification permission OFF — orb/voice playback controls hide rahenge.",
+                        "info", "open_notif_settings", "Allow");
             }
             if (!perms.optBoolean("battery", false)) {
                 addIssue(issues, "Battery", "BATTERY_OPT", "Restricted",
-                        "Battery optimization ON — OS may kill Floating Orb in background.",
+                        "Battery optimization ON — background me Floating Orb band ho sakta hai.",
                         "info", "open_battery", "Unrestrict");
             }
-            if (!perms.optBoolean("alarms", false)) {
-                addIssue(issues, "Alarms", "EXACT_ALARM_OFF", "OFF",
-                        "Exact Alarms permission OFF — scheduled reminders may drift.",
-                        "info", "open_alarms", "Allow");
-            }
 
-            // 4. Voice / TTS + Downloaded Voice Pack Integrity
+            // 5. TTS Engine + Dual Indian Male & Female Voice Packs
             JSONObject voiceStatus = voice.getVoiceStatusJson();
-            JSONObject packStatus = voicePack.verifyIntegrity();
-            voiceStatus.put("pack", packStatus);
+            JSONObject packs = voicePack.verifyAllPacksJson();
+            voiceStatus.put("pack", packs);
             report.put("voice", voiceStatus);
 
             String ttsState = voiceStatus.optString("ttsState", "INITIALIZING");
             if (ttsState.equals("FAILED") || ttsState.equals("UNSUPPORTED")) {
                 addIssue(issues, "Voice/TTS", "TTS_" + ttsState, ttsState,
-                        "Native Android TextToSpeech unavailable — check device TTS engine.",
+                        "Native Android TextToSpeech unavailable — check device TTS settings.",
                         "error", "open_tts_settings", "TTS Settings");
             } else if (ttsState.equals("READY") && voiceStatus.optInt("hiVoiceCount", 0) == 0) {
                 addIssue(issues, "Voice/TTS", "TTS_NO_HINDI", "Missing Voice",
-                        "No local Hindi (hi-IN) TTS voice detected — install Google TTS voice data for natural Hinglish.",
-                        "warning", "install_tts_data", "Install Voice");
+                        "Hindi (hi-IN) TTS voice missing — Google TTS voices install karo.",
+                        "warning", "install_tts_data", "Install Voices");
             }
 
-            String packSt = packStatus.optString("status", "Missing");
-            if (packSt.equals("Corrupt")) {
-                addIssue(issues, "Voice Pack", "PACK_CORRUPT", "Corrupt",
-                        packStatus.optString("detail", "Voice pack failed SHA-256 check."),
-                        "error", "repair_voice_pack", "Repair");
-            } else if (packSt.equals("Missing")) {
-                addIssue(issues, "Voice Pack", "PACK_MISSING", "Missing",
-                        "Offline voice pack not built/downloaded yet (app uses live TTS fallback).",
-                        "info", "build_voice_pack", "Build Pack");
+            JSONObject male = packs.optJSONObject("indian_male");
+            JSONObject female = packs.optJSONObject("indian_female");
+            String maleSt = male != null ? male.optString("status", "Missing") : "Missing";
+            String femaleSt = female != null ? female.optString("status", "Missing") : "Missing";
+            if ("Corrupt".equals(maleSt)) {
+                addIssue(issues, "Voice Pack", "MALE_PACK_CORRUPT", "Corrupt",
+                        "Indian Male Voice corrupt — tap Repair.", "error", "build_male_voice", "Repair");
+            }
+            if ("Corrupt".equals(femaleSt)) {
+                addIssue(issues, "Voice Pack", "FEMALE_PACK_CORRUPT", "Corrupt",
+                        "Indian Female Voice corrupt — tap Repair.", "error", "build_female_voice", "Repair");
+            }
+            if (!"Ready".equals(maleSt) && !"Ready".equals(femaleSt) && !"Corrupt".equals(maleSt) && !"Corrupt".equals(femaleSt)) {
+                addIssue(issues, "Voice Pack", "PACK_NONE_READY", "Missing",
+                        "Indian Male/Female offline pack download nahi hua (live Android TTS fallback active).",
+                        "info", "build_male_voice", "Download Male");
             }
 
             int issueCount = issues.length();
-            boolean hasHardError = false;
-            for (int i = 0; i < issueCount; i++) {
-                JSONObject iss = issues.optJSONObject(i);
-                if (iss != null && "error".equals(iss.optString("severity"))) {
-                    hasHardError = true;
-                    break;
-                }
-            }
-
-            report.put("issues", issues);
-            report.put("issueCount", issueCount);
-            report.put("hasErrors", hasHardError);
-            report.put("overallOk", issueCount == 0);
-            report.put("scannedAtMs", System.currentTimeMillis());
-            report.put("summaryText", issueCount == 0
-                    ? "All live checks passed! Gemini, Supabase, permissions, screen control & voice pack verified."
-                    : issueCount + " live item(s) need attention — tap any Fix button below:");
-            report.put("spokenReport", buildSpokenReport(issues));
+            report.put("issues", issues)
+                    .put("issueCount", issueCount)
+                    .put("overallOk", issueCount == 0)
+                    .put("scannedAtMs", System.currentTimeMillis())
+                    .put("summaryText", issueCount == 0
+                            ? "All live checks passed! API key, Terms, Mic, Camera, Voice Pack & Screen Control ready."
+                            : issueCount + " live item(s) need attention — tap Fix:")
+                    .put("spokenReport", buildSpokenReport(issues));
         } catch (Throwable t) {
-            try {
-                report.put("overallOk", false);
-                report.put("error", t.getMessage());
-            } catch (Exception ignored) {}
+            try { report.put("overallOk", false).put("error", t.getMessage()); } catch (Exception ignored) {}
         }
         return report;
     }
@@ -276,21 +260,14 @@ public class DiagnosticEngine {
     private static void addIssue(JSONArray arr, String category, String code, String status,
                                  String label, String severity, String fixType, String fixLabel) {
         try {
-            JSONObject o = new JSONObject();
-            o.put("category", category);
-            o.put("code", code);
-            o.put("status", status);
-            o.put("label", label);
-            o.put("severity", severity);
-            o.put("fixType", fixType);
-            o.put("fixLabel", fixLabel);
-            arr.put(o);
+            arr.put(new JSONObject().put("category", category).put("code", code).put("status", status)
+                    .put("label", label).put("severity", severity).put("fixType", fixType).put("fixLabel", fixLabel));
         } catch (Exception ignored) {}
     }
 
     private static String buildSpokenReport(JSONArray issues) {
         if (issues.length() == 0) {
-            return "Sab kuch verified OK hai: Gemini key, Supabase, permissions, screen control aur voice pack healthy hain.";
+            return "Sab kuch verified OK hai: API key, Terms, Mic, Camera, Voice Pack aur Screen Control ready hain.";
         }
         StringBuilder sb = new StringBuilder("Scan report: ");
         int max = Math.min(3, issues.length());
@@ -311,8 +288,7 @@ public class DiagnosticEngine {
             if (es == null) return "";
             StringBuilder sb = new StringBuilder();
             try (BufferedReader br = new BufferedReader(new InputStreamReader(es, StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null && sb.length() < 160) sb.append(line);
+                String line; while ((line = br.readLine()) != null && sb.length() < 160) sb.append(line);
             }
             return sb.toString();
         } catch (Throwable ignored) { return ""; }

@@ -1,5 +1,6 @@
 package com.talim.ai;
 
+import android.Manifest;
 import android.content.Intent;
 import android.os.Build;
 import android.webkit.JavascriptInterface;
@@ -9,9 +10,14 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Guarded @JavascriptInterface exposing every Talim AI v1.2.0 capability with structured
- * JSON responses: screen Read->Act controls, instant voice app launch, Google/Gmail OAuth PKCE,
- * cloud history restore, live Google Search grounding, diagnostics, voice pack, and orb controls.
+ * Guarded @JavascriptInterface for Talim AI v1.3.0:
+ * - API-key-only onboarding + Terms/Permissions disclosure consent
+ * - Gallery avatar photo picker (app-private square crop)
+ * - Dual Indian Male / Indian Female downloadable voice packs (cancel/retry/SHA-256)
+ * - Single-frame Camera2 vision ("batao tum kya dekh rahe ho") with privacy indicator
+ * - "Talim" wake-word & continuous ACTIVE_SESSION control
+ * - Real AccessibilityService Read->Act controls & instant voice app launch
+ * - Optional Google/Gmail OAuth PKCE cloud sync (never blocking API-key-only users)
  */
 public class AndroidBridge {
     private final MainActivity activity;
@@ -22,13 +28,15 @@ public class AndroidBridge {
     private final ScreenAgentController agent;
     private final VoiceController voice;
     private final VoicePackManager voicePack;
+    private final CameraVisionController cameraVision;
     private final SupabaseSyncClient supabase;
     private final DiagnosticEngine diagnostics;
 
     public AndroidBridge(
             MainActivity activity, WebView webView, SecurePrefs prefs, DeviceController device,
             GeminiClient gemini, ScreenAgentController agent, VoiceController voice,
-            VoicePackManager voicePack, SupabaseSyncClient supabase, DiagnosticEngine diagnostics
+            VoicePackManager voicePack, CameraVisionController cameraVision,
+            SupabaseSyncClient supabase, DiagnosticEngine diagnostics
     ) {
         this.activity = activity;
         this.webView = webView;
@@ -38,6 +46,7 @@ public class AndroidBridge {
         this.agent = agent;
         this.voice = voice;
         this.voicePack = voicePack;
+        this.cameraVision = cameraVision;
         this.supabase = supabase;
         this.diagnostics = diagnostics;
     }
@@ -45,33 +54,51 @@ public class AndroidBridge {
     private void emitJs(String fnName, String jsonArg) {
         activity.runOnUiThread(() -> {
             if (webView == null) return;
-            String safe = jsonArg == null ? "null" : jsonArg;
-            webView.evaluateJavascript("if (window." + fnName + ") window." + fnName + "(" + safe + ");", null);
+            webView.evaluateJavascript("if (window." + fnName + ") window." + fnName + "(" + (jsonArg == null ? "null" : jsonArg) + ");", null);
         });
     }
 
     private static String errJson(String msg) {
-        try {
-            return new JSONObject().put("ok", false).put("error", msg == null ? "Unknown error" : msg).toString();
-        } catch (Exception e) {
-            return "{\"ok\":false,\"error\":\"bridge_error\"}";
-        }
+        try { return new JSONObject().put("ok", false).put("error", msg == null ? "Unknown error" : msg).toString(); }
+        catch (Exception e) { return "{\"ok\":false,\"error\":\"bridge_error\"}"; }
     }
 
     // -------------------------------------------------------------------------
-    // HEALTH CHECK & LIVE DIAGNOSTICS
+    // HEALTH CHECK, API-KEY-ONLY ONBOARDING & TERMS DISCLOSURE
     // -------------------------------------------------------------------------
 
-    @JavascriptInterface
-    public String ping() {
+    @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.2.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.3.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
-    @JavascriptInterface
-    public void runSelfDiagnosticsAsync(boolean verifyNetwork) {
+    @JavascriptInterface public String saveGeminiApiKey(String rawKey, String model) {
+        try {
+            String key = rawKey == null ? "" : rawKey.trim();
+            if (key.isEmpty()) return errJson("API key khali hai.");
+            if (key.startsWith("Alza")) return errJson("Typo: 'Alza...' mila — key 'AIza...' (capital I) se start hoti hai.");
+            prefs.putSecret(SecurePrefs.K_GEMINI_KEY, key);
+            if (model != null && !model.trim().isEmpty()) prefs.putString(SecurePrefs.K_GEMINI_MODEL, model.trim());
+            gemini.warmUpAsync();
+            emitJs("onNativeAutoRescan", "\"settings_save\"");
+            return new JSONObject().put("ok", true).put("warning", !key.startsWith("AIza") || key.length() < 30).toString();
+        } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String acceptTermsDisclosure() {
+        prefs.putBoolean(SecurePrefs.K_TERMS_ACCEPTED, true);
+        prefs.putLong(SecurePrefs.K_TERMS_ACCEPTED_AT_MS, System.currentTimeMillis());
+        emitJs("onNativeAutoRescan", "\"terms\"");
+        return "{\"ok\":true,\"accepted\":true}";
+    }
+
+    @JavascriptInterface public boolean isTermsAccepted() {
+        return prefs.getBoolean(SecurePrefs.K_TERMS_ACCEPTED, false);
+    }
+
+    @JavascriptInterface public void runSelfDiagnosticsAsync(boolean verifyNetwork) {
         new Thread(() -> {
             try { emitJs("onNativeDiagnostics", diagnostics.runFullScan(verifyNetwork).toString()); }
             catch (Throwable t) { emitJs("onNativeDiagnostics", errJson("Diagnostics failed: " + t.getMessage())); }
@@ -79,11 +106,70 @@ public class AndroidBridge {
     }
 
     // -------------------------------------------------------------------------
+    // GALLERY PROFILE PHOTO PICKER
+    // -------------------------------------------------------------------------
+
+    @JavascriptInterface public void pickProfilePhoto() { activity.launchGalleryPicker(); }
+    @JavascriptInterface public String getProfilePhotoDataUrl() {
+        try { return activity.getProfilePhotoDataUrl(); } catch (Throwable t) { return ""; }
+    }
+    @JavascriptInterface public boolean removeProfilePhoto() {
+        try { return activity.removeProfilePhoto(); } catch (Throwable t) { return false; }
+    }
+
+    // -------------------------------------------------------------------------
+    // CAMERA SINGLE-FRAME VISION (PRIVACY-GUARDED)
+    // -------------------------------------------------------------------------
+
+    @JavascriptInterface public boolean requestCameraPermission() {
+        return activity.requestCameraPermissionOrOpenSettings();
+    }
+
+    @JavascriptInterface public void captureAndAnalyzeCameraAsync(String question, boolean useFront) {
+        if (!cameraVision.hasCameraPermission()) {
+            boolean alreadyGranted = activity.requestCameraPermissionOrOpenSettings();
+            if (!alreadyGranted) {
+                emitJs("onNativeCameraResult", "{\"ok\":false,\"needsPermission\":true,\"error\":\"Camera permission allow karo — Settings khul sakti hai agar permanently denied hai.\"}");
+                return;
+            }
+        }
+        cameraVision.captureSingleFrameAsync(useFront, new CameraVisionController.CaptureListener() {
+            @Override public void onCameraState(boolean active, String facingLabel) {
+                try {
+                    emitJs("onNativeCameraState", new JSONObject().put("active", active).put("facing", facingLabel).toString());
+                } catch (Exception ignored) {}
+            }
+            @Override public void onResult(boolean ok, boolean needsPerm, String jpegBase64, String facingLabel, String error) {
+                if (!ok) {
+                    try {
+                        emitJs("onNativeCameraResult", new JSONObject().put("ok", false)
+                                .put("needsPermission", needsPerm).put("facing", facingLabel).put("error", error).toString());
+                    } catch (Exception ignored) {}
+                    return;
+                }
+                GeminiClient.GeminiReply reply = gemini.analyzeCameraFrame(question, jpegBase64);
+                try {
+                    emitJs("onNativeCameraResult", new JSONObject()
+                            .put("ok", reply.ok).put("offline", reply.offline)
+                            .put("facing", facingLabel).put("text", reply.text)
+                            .put("model", reply.modelUsed).put("latencyMs", reply.latencyMs)
+                            .put("error", reply.error)
+                            .put("imageDataUrl", "data:image/jpeg;base64," + jpegBase64).toString());
+                } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    // -------------------------------------------------------------------------
     // PERMISSIONS & LIVE SCREEN CAPABILITIES
     // -------------------------------------------------------------------------
 
     @JavascriptInterface public String getPermissionStatusJson() {
-        try { return device.getPermissionStatusJson().toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
+        try {
+            return device.getPermissionStatusJson()
+                    .put("camera", device.hasPermission(Manifest.permission.CAMERA))
+                    .put("terms_accepted", prefs.getBoolean(SecurePrefs.K_TERMS_ACCEPTED, false)).toString();
+        } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
     @JavascriptInterface public String getScreenCapabilitiesJson() {
@@ -102,11 +188,10 @@ public class AndroidBridge {
     @JavascriptInterface public void requestMicPermission() { activity.requestRuntimePermissions(); }
 
     // -------------------------------------------------------------------------
-    // SECURE CONFIG, GOOGLE/GMAIL OAUTH PKCE & SUPABASE RESTORE
+    // SECURE CONFIG & OPTIONAL SUPABASE CLOUD SYNC
     // -------------------------------------------------------------------------
 
-    @JavascriptInterface
-    public String syncConfig(String geminiKey, String model, String sbUrl, String sbAnonKey) {
+    @JavascriptInterface public String syncConfig(String geminiKey, String model, String sbUrl, String sbAnonKey) {
         try {
             prefs.putSecret(SecurePrefs.K_GEMINI_KEY, geminiKey);
             if (model != null && !model.trim().isEmpty()) prefs.putString(SecurePrefs.K_GEMINI_MODEL, model.trim());
@@ -117,8 +202,7 @@ public class AndroidBridge {
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
-    @JavascriptInterface
-    public String saveSupabaseConfig(String sbUrl, String sbAnonKey) {
+    @JavascriptInterface public String saveSupabaseConfig(String sbUrl, String sbAnonKey) {
         try {
             prefs.putSecret(SecurePrefs.K_SUPABASE_URL, sbUrl);
             prefs.putSecret(SecurePrefs.K_SUPABASE_ANON_KEY, sbAnonKey);
@@ -128,15 +212,11 @@ public class AndroidBridge {
 
     @JavascriptInterface public String getSupabaseConfigJson() {
         try {
-            return new JSONObject()
-                    .put("url", prefs.getSupabaseUrl())
+            return new JSONObject().put("url", prefs.getSupabaseUrl())
                     .put("hasAnonKey", !prefs.getSupabaseAnonKey().isEmpty())
                     .put("hasSession", supabase.isConfiguredWithSession())
                     .put("email", prefs.getString(SecurePrefs.K_SUPABASE_USER_EMAIL, ""))
-                    .put("pendingCount", supabase.getPendingQueue().length())
-                    .put("lastSyncMs", prefs.getLong(SecurePrefs.K_SUPABASE_LAST_SYNC_MS, 0L))
-                    .put("lastError", prefs.getString(SecurePrefs.K_SUPABASE_LAST_ERROR, ""))
-                    .toString();
+                    .put("pendingCount", supabase.getPendingQueue().length()).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
@@ -144,107 +224,86 @@ public class AndroidBridge {
         try { return supabase.getSessionStatusJson().toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
-    @JavascriptInterface
-    public String startGoogleSignIn() {
+    @JavascriptInterface public String startGoogleSignIn() {
         try {
             JSONObject res = supabase.buildGoogleOAuthUrl();
             if (!res.optBoolean("ok", false)) return res.toString();
-            boolean opened = device.openUrlInBrowser(res.optString("authUrl"));
-            if (!opened) return errJson("Could not open browser for Google Sign-In.");
+            if (!device.openUrlInBrowser(res.optString("authUrl"))) return errJson("Could not open browser.");
             return new JSONObject().put("ok", true).put("redirectUri", res.optString("redirectUri")).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
-    @JavascriptInterface
-    public void refreshSupabaseSessionAsync() {
+    @JavascriptInterface public void refreshSupabaseSessionAsync() {
         new Thread(() -> {
             try { emitJs("onNativeAuthEvent", supabase.refreshSessionIfNeeded(false).toString()); }
             catch (Throwable t) { emitJs("onNativeAuthEvent", errJson(t.getMessage())); }
         }, "TalimAuthRefresh").start();
     }
 
-    @JavascriptInterface
-    public void restoreCloudDataAsync() {
+    @JavascriptInterface public void restoreCloudDataAsync() {
         new Thread(() -> {
-            try {
-                supabase.flushPendingQueue();
-                emitJs("onNativeCloudRestored", supabase.restoreAllFromCloud().toString());
-            } catch (Throwable t) {
-                emitJs("onNativeCloudRestored", errJson(t.getMessage()));
-            }
+            try { supabase.flushPendingQueue(); emitJs("onNativeCloudRestored", supabase.restoreAllFromCloud().toString()); }
+            catch (Throwable t) { emitJs("onNativeCloudRestored", errJson(t.getMessage())); }
         }, "TalimCloudRestore").start();
     }
 
-    @JavascriptInterface
-    public void signOutSupabaseAsync() {
+    @JavascriptInterface public void signOutSupabaseAsync() {
         new Thread(() -> {
             try { emitJs("onNativeAuthEvent", new JSONObject().put("ok", true).put("signedOut", true).put("session", supabase.signOut()).toString()); }
             catch (Throwable t) { emitJs("onNativeAuthEvent", errJson(t.getMessage())); }
         }, "TalimAuthLogout").start();
     }
 
-    @JavascriptInterface
-    public void syncSupabaseSessionFull(String accessToken, String refreshToken, long expiresAtMs, String userId, String email) {
-        supabase.saveSessionFromWeb(accessToken, refreshToken, expiresAtMs, userId, email);
-        if (accessToken != null && !accessToken.isEmpty()) flushSupabaseQueueAsync();
+    @JavascriptInterface public void syncSupabaseSessionFull(String at, String rt, long exp, String uid, String email) {
+        supabase.saveSessionFromWeb(at, rt, exp, uid, email);
+        if (at != null && !at.isEmpty()) flushSupabaseQueueAsync();
     }
-
-    @JavascriptInterface
-    public void syncSupabaseSession(String accessToken, String userId) {
-        supabase.saveSessionFromWeb(accessToken, "", 0L, userId, null);
-        if (accessToken != null && !accessToken.isEmpty()) flushSupabaseQueueAsync();
+    @JavascriptInterface public void syncSupabaseSession(String at, String uid) {
+        supabase.saveSessionFromWeb(at, "", 0L, uid, null);
+        if (at != null && !at.isEmpty()) flushSupabaseQueueAsync();
     }
-
-    @JavascriptInterface
-    public void saveProfileCloudAsync(String profileJson) {
-        try { supabase.saveProfileCloudAsync(new JSONObject(profileJson)); } catch (Throwable ignored) {}
+    @JavascriptInterface public void saveProfileCloudAsync(String json) {
+        if (!supabase.isConfigured()) return;
+        try { supabase.saveProfileCloudAsync(new JSONObject(json)); } catch (Throwable ignored) {}
     }
-
-    @JavascriptInterface
-    public void saveMemoryCloudAsync(String content) {
-        supabase.saveMemoryCloudAsync(content);
+    @JavascriptInterface public void saveMemoryCloudAsync(String content) {
+        if (supabase.isConfigured()) supabase.saveMemoryCloudAsync(content);
     }
-
-    @JavascriptInterface
-    public void saveHistoryCloudAsync(String prompt, String source) {
-        supabase.logHistoryAsync(prompt, source == null || source.isEmpty() ? "app" : source);
+    @JavascriptInterface public void saveHistoryCloudAsync(String prompt, String source) {
+        if (supabase.isConfigured()) supabase.logHistoryAsync(prompt, source == null || source.isEmpty() ? "app" : source);
     }
-
-    @JavascriptInterface
-    public void saveMessageCloudAsync(String role, String content, String modelUsed, int latencyMs) {
-        supabase.saveMessageCloudAsync(role, content, modelUsed, latencyMs);
+    @JavascriptInterface public void saveMessageCloudAsync(String role, String content, String modelUsed, int latencyMs) {
+        if (supabase.isConfigured()) supabase.saveMessageCloudAsync(role, content, modelUsed, latencyMs);
     }
-
-    @JavascriptInterface
-    public void testSupabaseConnectionAsync() {
+    @JavascriptInterface public void testSupabaseConnectionAsync() {
         new Thread(() -> {
             try { emitJs("onNativeSupabaseStatus", supabase.testConnection(true).toString()); }
             catch (Throwable t) { emitJs("onNativeSupabaseStatus", errJson(t.getMessage())); }
         }, "TalimSbTest").start();
     }
-
-    @JavascriptInterface
-    public void flushSupabaseQueueAsync() {
+    @JavascriptInterface public void flushSupabaseQueueAsync() {
         new Thread(() -> {
             try { emitJs("onNativeSupabaseQueue", supabase.flushPendingQueue().toString()); }
             catch (Throwable t) { emitJs("onNativeSupabaseQueue", errJson(t.getMessage())); }
         }, "TalimSbFlush").start();
     }
 
-    @JavascriptInterface
-    public String getStoredConfigDefaultsJson() {
+    @JavascriptInterface public String getStoredConfigDefaultsJson() {
         try {
             return new JSONObject()
                     .put("hasGeminiKey", !prefs.getGeminiApiKey().isEmpty())
                     .put("geminiModel", prefs.getGeminiModel())
+                    .put("termsAccepted", prefs.getBoolean(SecurePrefs.K_TERMS_ACCEPTED, false))
                     .put("supabaseUrl", prefs.getSupabaseUrl())
                     .put("supabaseAnonKey", prefs.getSupabaseAnonKey())
                     .put("useVisionScreen", prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true))
                     .put("webGroundingMode", prefs.getString(SecurePrefs.K_WEB_GROUNDING_MODE, "auto"))
                     .put("githubRepo", prefs.getString(SecurePrefs.K_GITHUB_REPO, ""))
                     .put("voiceGender", prefs.getString(SecurePrefs.K_VOICE_GENDER, "male"))
+                    .put("activeVoicePack", voicePack.getActivePackId())
                     .put("voiceMuted", prefs.getBoolean(SecurePrefs.K_VOICE_MUTED, false))
-                    .put("voicePackUrl", prefs.getString(SecurePrefs.K_VOICE_PACK_URL, ""))
+                    .put("wakeModeEnabled", voice.isWakeModeEnabled())
+                    .put("wakeSessionState", voice.getSessionState())
                     .put("orbRunning", FloatingOrbService.isRunning())
                     .put("pendingSyncCount", supabase.getPendingQueue().length())
                     .put("authSession", supabase.getSessionStatusJson())
@@ -255,26 +314,19 @@ public class AndroidBridge {
     @JavascriptInterface public void setUserContext(String name, String memoriesCsv, String voiceGender) {
         if (name != null) prefs.putString(SecurePrefs.K_USER_NAME, name);
         if (memoriesCsv != null) prefs.putString(SecurePrefs.K_USER_MEMORIES, memoriesCsv);
-        if (voiceGender != null) prefs.putString(SecurePrefs.K_VOICE_GENDER, voiceGender);
+        if (voiceGender != null) {
+            prefs.putString(SecurePrefs.K_VOICE_GENDER, voiceGender);
+            voicePack.activatePack("female".equalsIgnoreCase(voiceGender) ? VoicePackManager.PACK_FEMALE : VoicePackManager.PACK_MALE);
+        }
     }
 
-    @JavascriptInterface public void setVisionScreenEnabled(String enabled) {
-        prefs.putBoolean(SecurePrefs.K_USE_VISION_SCREEN, "true".equalsIgnoreCase(enabled));
-    }
-
+    @JavascriptInterface public void setVisionScreenEnabled(String en) { prefs.putBoolean(SecurePrefs.K_USE_VISION_SCREEN, "true".equalsIgnoreCase(en)); }
     @JavascriptInterface public void setWebGroundingMode(String mode) {
         String m = (mode == null) ? "auto" : mode.trim().toLowerCase();
-        if (!m.equals("on") && !m.equals("off")) m = "auto";
-        prefs.putString(SecurePrefs.K_WEB_GROUNDING_MODE, m);
+        prefs.putString(SecurePrefs.K_WEB_GROUNDING_MODE, (m.equals("on") || m.equals("off")) ? m : "auto");
     }
-
-    @JavascriptInterface public String getWebGroundingMode() {
-        return prefs.getString(SecurePrefs.K_WEB_GROUNDING_MODE, "auto");
-    }
-
-    @JavascriptInterface public void saveGithubRepo(String repo) {
-        prefs.putString(SecurePrefs.K_GITHUB_REPO, repo == null ? "" : repo.trim());
-    }
+    @JavascriptInterface public String getWebGroundingMode() { return prefs.getString(SecurePrefs.K_WEB_GROUNDING_MODE, "auto"); }
+    @JavascriptInterface public void saveGithubRepo(String repo) { prefs.putString(SecurePrefs.K_GITHUB_REPO, repo == null ? "" : repo.trim()); }
 
     @JavascriptInterface public void setOrbThemeAccent(String hexColor) {
         if (hexColor == null || hexColor.trim().isEmpty()) return;
@@ -292,23 +344,14 @@ public class AndroidBridge {
     // DEVICE ACTIONS, INSTANT VOICE APP LAUNCH & FLOATING ORB
     // -------------------------------------------------------------------------
 
-    @JavascriptInterface public boolean executeAction(String action) {
-        try { return device.executeAction(action); } catch (Throwable t) { return false; }
-    }
-
-    @JavascriptInterface public String openAppDetailedJson(String query) {
-        try { return device.openAppDetailed(query).toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
-    }
-
-    @JavascriptInterface public String launchAppByVoiceJson(String spokenText) {
-        try { return device.launchAppByVoice(spokenText).toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
-    }
-
-    @JavascriptInterface public boolean setAlarm(int hour, int minute, String label) { return device.setAlarm(hour, minute, label); }
-    @JavascriptInterface public boolean setTimer(int seconds, String label) { return device.setTimer(seconds, label); }
-    @JavascriptInterface public boolean dialContact(String nameOrNumber) { return device.dialOrCall(nameOrNumber, false); }
+    @JavascriptInterface public boolean executeAction(String action) { try { return device.executeAction(action); } catch (Throwable t) { return false; } }
+    @JavascriptInterface public String openAppDetailedJson(String q) { try { return device.openAppDetailed(q).toString(); } catch (Throwable t) { return errJson(t.getMessage()); } }
+    @JavascriptInterface public String launchAppByVoiceJson(String s) { try { return device.launchAppByVoice(s).toString(); } catch (Throwable t) { return errJson(t.getMessage()); } }
+    @JavascriptInterface public boolean setAlarm(int h, int m, String l) { return device.setAlarm(h, m, l); }
+    @JavascriptInterface public boolean setTimer(int s, String l) { return device.setTimer(s, l); }
+    @JavascriptInterface public boolean dialContact(String n) { return device.dialOrCall(n, false); }
     @JavascriptInterface public String readClipboard() { return device.readClipboard(); }
-    @JavascriptInterface public void copyClipboard(String text) { device.copyClipboard(text); }
+    @JavascriptInterface public void copyClipboard(String t) { device.copyClipboard(t); }
 
     @JavascriptInterface public boolean startFloatingOrb() {
         try {
@@ -319,15 +362,8 @@ public class AndroidBridge {
             return true;
         } catch (Throwable t) { return false; }
     }
-
-    @JavascriptInterface public void stopFloatingOrb() {
-        try { activity.stopService(new Intent(activity, FloatingOrbService.class)); } catch (Throwable ignored) {}
-    }
-
-    @JavascriptInterface public void setBackgroundMicEnabled(String enabled) {
-        if ("true".equalsIgnoreCase(enabled) && device.isOverlayGranted()) startFloatingOrb();
-    }
-
+    @JavascriptInterface public void stopFloatingOrb() { try { activity.stopService(new Intent(activity, FloatingOrbService.class)); } catch (Throwable ignored) {} }
+    @JavascriptInterface public void setBackgroundMicEnabled(String en) { setWakeModeEnabled("true".equalsIgnoreCase(en)); }
     @JavascriptInterface public void onWebViewBackgrounded(String bg) {}
 
     // -------------------------------------------------------------------------
@@ -338,13 +374,11 @@ public class AndroidBridge {
         try {
             TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
             if (acc == null) return errJson("Accessibility Service live connected nahi hai.");
-            JSONObject j = acc.captureScreenSnapshot().toJson();
-            return j.put("ok", true).toString();
+            return acc.captureScreenSnapshot().toJson().put("ok", true).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
-    @JavascriptInterface
-    public String performScreenActionJson(String actionJson) {
+    @JavascriptInterface public String performScreenActionJson(String actionJson) {
         try {
             TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
             JSONObject req = new JSONObject(actionJson == null ? "{}" : actionJson);
@@ -365,46 +399,34 @@ public class AndroidBridge {
                 case "scroll": return acc.scrollNodeOrGestureDetailed(req.optString("direction", "down")).toJson(type).toString();
                 case "type_node": return acc.typeIntoNodeDetailed(req.optInt("index", -1), req.optString("text", "")).toJson(type).toString();
                 case "type": return acc.typeIntoFocusedDetailed(req.optString("text", "")).toJson(type).toString();
-                case "back":
-                case "home":
-                case "recents":
-                case "screenshot":
-                case "notifications":
-                case "quick_settings":
-                case "lock":
+                case "back": case "home": case "recents": case "screenshot": case "notifications": case "quick_settings": case "lock":
                     return acc.performGlobalDetailed(type).toJson(type).toString();
-                default:
-                    return errJson("Unsupported screen action: " + type);
+                default: return errJson("Unsupported screen action: " + type);
             }
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
     // -------------------------------------------------------------------------
-    // GEMINI STREAMING WITH GOOGLE SEARCH GROUNDING
+    // GEMINI STREAMING WITH LIVE WEB GROUNDING
     // -------------------------------------------------------------------------
 
-    @JavascriptInterface
-    public void askGeminiStream(String reqId, String prompt, String historyJson, boolean includeScreen) {
-        askGeminiStreamWithMode(reqId, prompt, historyJson, includeScreen, "");
+    @JavascriptInterface public void askGeminiStream(String reqId, String prompt, String hist, boolean screen) {
+        askGeminiStreamWithMode(reqId, prompt, hist, screen, "");
     }
 
-    @JavascriptInterface
-    public void askGeminiStreamWithMode(String reqId, String prompt, String historyJson, boolean includeScreen, String webModeOverride) {
+    @JavascriptInterface public void askGeminiStreamWithMode(String reqId, String prompt, String hist, boolean screen, String mode) {
         new Thread(() -> {
             JSONArray history = null;
-            try { if (historyJson != null && !historyJson.isEmpty()) history = new JSONArray(historyJson); }
-            catch (Exception ignored) {}
-
+            try { if (hist != null && !hist.isEmpty()) history = new JSONArray(hist); } catch (Exception ignored) {}
             String name = prefs.getString(SecurePrefs.K_USER_NAME, "Taleem");
             String mems = prefs.getString(SecurePrefs.K_USER_MEMORIES, "");
-            StringBuilder sys = new StringBuilder();
-            sys.append("You are Talim AI, an ultra-fast, warm personal Android assistant for ").append(name).append(". ");
+            StringBuilder sys = new StringBuilder("You are Talim AI, an ultra-fast personal Android assistant for ").append(name).append(". ");
             if (!mems.isEmpty()) sys.append("Memories: ").append(mems).append(". ");
-            sys.append("Reply concisely and naturally in the user's language (Hinglish/Hindi/English).");
+            sys.append("Reply concisely in Hinglish/Hindi/English.");
 
             String userPayload = prompt == null ? "" : prompt;
             String jpeg = null;
-            if (includeScreen && TalimAccessibilityService.isRunning()) {
+            if (screen && TalimAccessibilityService.isRunning()) {
                 TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
                 TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
                 userPayload += "\n\n[LIVE PHONE SCREEN]\n" + snap.compactText;
@@ -412,150 +434,116 @@ public class AndroidBridge {
                     jpeg = acc.captureScreenshotBase64(720, 62);
                 }
             }
-
-            gemini.generateStream(sys.toString(), userPayload, history, jpeg, "MINIMAL", 512, webModeOverride,
-                    new GeminiClient.StreamListener() {
-                        @Override public void onChunk(String delta, String full) {
-                            try {
-                                emitJs("onNativeGeminiEvent", new JSONObject()
-                                        .put("id", reqId).put("type", "chunk").put("delta", delta).put("text", full).toString());
-                            } catch (Exception ignored) {}
-                        }
-                        @Override public void onComplete(String full, String modelUsed, long latencyMs, boolean grounded, JSONArray sources) {
-                            try {
-                                emitJs("onNativeGeminiEvent", new JSONObject()
-                                        .put("id", reqId).put("type", "done").put("text", full)
-                                        .put("model", modelUsed).put("latencyMs", latencyMs)
-                                        .put("grounded", grounded).put("sources", sources).toString());
-                            } catch (Exception ignored) {}
-                        }
-                        @Override public void onError(String message, boolean offline) {
-                            try {
-                                emitJs("onNativeGeminiEvent", new JSONObject()
-                                        .put("id", reqId).put("type", "error").put("error", message).put("offline", offline).toString());
-                            } catch (Exception ignored) {}
-                        }
-                    });
+            gemini.generateStream(sys.toString(), userPayload, history, jpeg, "MINIMAL", 512, mode, new GeminiClient.StreamListener() {
+                @Override public void onChunk(String d, String f) {
+                    try { emitJs("onNativeGeminiEvent", new JSONObject().put("id", reqId).put("type", "chunk").put("delta", d).put("text", f).toString()); } catch (Exception ignored) {}
+                }
+                @Override public void onComplete(String f, String m, long ms, boolean g, JSONArray s) {
+                    try { emitJs("onNativeGeminiEvent", new JSONObject().put("id", reqId).put("type", "done").put("text", f).put("model", m).put("latencyMs", ms).put("grounded", g).put("sources", s).toString()); } catch (Exception ignored) {}
+                }
+                @Override public void onError(String msg, boolean off) {
+                    try { emitJs("onNativeGeminiEvent", new JSONObject().put("id", reqId).put("type", "error").put("error", msg).put("offline", off).toString()); } catch (Exception ignored) {}
+                }
+            });
         }, "TalimGeminiBridge").start();
     }
 
-    @JavascriptInterface
-    public void readAndExplainScreenAsync(String question, boolean includeVision) {
+    @JavascriptInterface public void readAndExplainScreenAsync(String q, boolean vision) {
         new Thread(() -> {
             TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
-            if (acc == null) {
-                emitJs("onNativeScreenSummary", errJson("Accessibility OFF — Control tab se live enable karo."));
-                return;
-            }
+            if (acc == null) { emitJs("onNativeScreenSummary", errJson("Accessibility OFF — Control tab se live enable karo.")); return; }
             TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
-            String jpeg = (includeVision && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true))
-                    ? acc.captureScreenshotBase64(720, 62) : null;
-            GeminiClient.GeminiReply reply = gemini.readAndExplainScreen(question, snap, jpeg);
+            String jpeg = (vision && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true)) ? acc.captureScreenshotBase64(720, 62) : null;
+            GeminiClient.GeminiReply r = gemini.readAndExplainScreen(q, snap, jpeg);
             try {
-                emitJs("onNativeScreenSummary", new JSONObject()
-                        .put("ok", reply.ok).put("package", snap.packageName)
-                        .put("elementCount", snap.elements.size())
-                        .put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
-                        .put("text", reply.text).put("model", reply.modelUsed)
-                        .put("latencyMs", reply.latencyMs).put("error", reply.error)
+                emitJs("onNativeScreenSummary", new JSONObject().put("ok", r.ok).put("package", snap.packageName)
+                        .put("elementCount", snap.elements.size()).put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
+                        .put("text", r.text).put("model", r.modelUsed).put("latencyMs", r.latencyMs).put("error", r.error)
                         .put("usedVision", jpeg != null).toString());
             } catch (Exception ignored) {}
         }, "TalimReadScreen").start();
     }
 
-    @JavascriptInterface
-    public void startScreenAgent(String goal, boolean useVision) {
-        supabase.logHistoryAsync(goal, "agent");
+    @JavascriptInterface public void startScreenAgent(String goal, boolean useVision) {
+        if (supabase.isConfigured()) supabase.logHistoryAsync(goal, "agent");
         agent.runGoalAsync(goal, useVision, new ScreenAgentController.AgentCallback() {
-            @Override public void onStep(int step, String action, String message, long latencyMs) {
-                try {
-                    emitJs("onNativeAgentEvent", new JSONObject()
-                            .put("type", "step").put("step", step).put("action", action)
-                            .put("message", message).put("latencyMs", latencyMs).toString());
-                } catch (Exception ignored) {}
+            @Override public void onStep(int s, String a, String m, long ms) {
+                try { emitJs("onNativeAgentEvent", new JSONObject().put("type", "step").put("step", s).put("action", a).put("message", m).put("latencyMs", ms).toString()); } catch (Exception ignored) {}
             }
-            @Override public void onFinished(boolean success, String summary) {
-                try {
-                    emitJs("onNativeAgentEvent", new JSONObject()
-                            .put("type", "done").put("ok", success).put("summary", summary).toString());
-                } catch (Exception ignored) {}
+            @Override public void onFinished(boolean ok, String sum) {
+                try { emitJs("onNativeAgentEvent", new JSONObject().put("type", "done").put("ok", ok).put("summary", sum).toString()); } catch (Exception ignored) {}
             }
         });
     }
-
     @JavascriptInterface public void stopScreenAgent() { agent.stop(); }
 
     // -------------------------------------------------------------------------
-    // NOTIFICATIONS, VOICE & DOWNLOADABLE TTS PACK
+    // NOTIFICATIONS, DUAL INDIAN VOICE PACKS & "TALIM" WAKE-WORD SESSION
     // -------------------------------------------------------------------------
 
-    @JavascriptInterface public String getRecentNotificationsJson() {
-        try { return TalimNotificationListener.getRecentJson(15).toString(); } catch (Throwable t) { return "[]"; }
-    }
-    @JavascriptInterface public boolean replyToNotification(String senderQuery, String message) {
-        try { return TalimNotificationListener.replyToSender(senderQuery, message); } catch (Throwable t) { return false; }
-    }
-    @JavascriptInterface public String getVoiceStatusJson() {
-        try { return voice.getVoiceStatusJson().toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
-    }
-    @JavascriptInterface public String getVoicePackStatusJson() {
-        try { return voicePack.verifyIntegrity().toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
-    }
-    @JavascriptInterface public String verifyVoicePackIntegrityJson() { return getVoicePackStatusJson(); }
-    @JavascriptInterface public String clearVoicePack() {
-        try { return voicePack.clearPack().toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
+    @JavascriptInterface public String getRecentNotificationsJson() { try { return TalimNotificationListener.getRecentJson(15).toString(); } catch (Throwable t) { return "[]"; } }
+    @JavascriptInterface public boolean replyToNotification(String s, String m) { try { return TalimNotificationListener.replyToSender(s, m); } catch (Throwable t) { return false; } }
+    @JavascriptInterface public String getVoiceStatusJson() { try { return voice.getVoiceStatusJson().toString(); } catch (Throwable t) { return errJson(t.getMessage()); } }
+    @JavascriptInterface public String getAllVoicePacksJson() { try { return voicePack.verifyAllPacksJson().toString(); } catch (Throwable t) { return errJson(t.getMessage()); } }
+    @JavascriptInterface public String getVoicePackStatusJson() { return getAllVoicePacksJson(); }
+    @JavascriptInterface public String verifyVoicePackIntegrityJson() { return getAllVoicePacksJson(); }
+
+    @JavascriptInterface public String activateVoicePack(String packId) {
+        voicePack.activatePack(packId);
+        return voice.getVoiceStatusJson().toString();
     }
 
-    @JavascriptInterface public void buildOfflineVoicePackAsync() {
-        voicePack.buildOfflinePackFromDeviceTtsAsync(voice, new VoicePackManager.ProgressCallback() {
-            @Override public void onProgress(int percent, String stage) {
-                try { emitJs("onNativeVoicePackEvent", new JSONObject().put("type", "progress").put("progress", percent).put("stage", stage).toString()); }
-                catch (Exception ignored) {}
+    @JavascriptInterface public void cancelVoicePack(String packId) { voicePack.cancelOperation(packId); }
+
+    @JavascriptInterface public String clearVoicePackById(String packId) {
+        try { return voicePack.clearPack(packId).toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public void buildVoicePackAsync(String packId) {
+        voicePack.buildOfflinePackAsync(packId, voice, new VoicePackManager.ProgressCallback() {
+            @Override public void onProgress(String id, int pct, String stage) {
+                try { emitJs("onNativeVoicePackEvent", new JSONObject().put("type", "progress").put("packId", id).put("progress", pct).put("stage", stage).toString()); } catch (Exception ignored) {}
             }
-            @Override public void onComplete(boolean ok, JSONObject statusJson, String message) {
+            @Override public void onComplete(String id, boolean ok, boolean cancelled, JSONObject statusJson, String message) {
                 try {
-                    emitJs("onNativeVoicePackEvent", new JSONObject().put("type", "complete").put("ok", ok).put("message", message).put("pack", statusJson).toString());
+                    emitJs("onNativeVoicePackEvent", new JSONObject().put("type", "complete").put("packId", id).put("ok", ok).put("cancelled", cancelled).put("message", message).put("pack", statusJson).put("all", voicePack.verifyAllPacksJson()).toString());
                     emitJs("onNativeAutoRescan", "\"voice_pack\"");
                 } catch (Exception ignored) {}
             }
         });
     }
 
-    @JavascriptInterface public void downloadVoicePackAsync(String url, String expectedSha256) {
-        voicePack.downloadPackAsync(url, expectedSha256, new VoicePackManager.ProgressCallback() {
-            @Override public void onProgress(int percent, String stage) {
-                try { emitJs("onNativeVoicePackEvent", new JSONObject().put("type", "progress").put("progress", percent).put("stage", stage).toString()); }
-                catch (Exception ignored) {}
+    @JavascriptInterface public void downloadVoicePackByIdAsync(String packId, String url, String sha256) {
+        voicePack.downloadPackAsync(packId, url, sha256, new VoicePackManager.ProgressCallback() {
+            @Override public void onProgress(String id, int pct, String stage) {
+                try { emitJs("onNativeVoicePackEvent", new JSONObject().put("type", "progress").put("packId", id).put("progress", pct).put("stage", stage).toString()); } catch (Exception ignored) {}
             }
-            @Override public void onComplete(boolean ok, JSONObject statusJson, String message) {
+            @Override public void onComplete(String id, boolean ok, boolean cancelled, JSONObject statusJson, String message) {
                 try {
-                    emitJs("onNativeVoicePackEvent", new JSONObject().put("type", "complete").put("ok", ok).put("message", message).put("pack", statusJson).toString());
+                    emitJs("onNativeVoicePackEvent", new JSONObject().put("type", "complete").put("packId", id).put("ok", ok).put("cancelled", cancelled).put("message", message).put("pack", statusJson).put("all", voicePack.verifyAllPacksJson()).toString());
                     emitJs("onNativeAutoRescan", "\"voice_pack\"");
                 } catch (Exception ignored) {}
             }
         });
     }
 
-    @JavascriptInterface public void speakNative(String text) { voice.speak(text); }
+    @JavascriptInterface public void setWakeModeEnabled(boolean enabled) { voice.setWakeModeEnabled(enabled); }
+    @JavascriptInterface public String getWakeSessionState() { return voice.getSessionState(); }
+    @JavascriptInterface public void exitWakeSession() { voice.forceExitActiveSession(); }
+
+    @JavascriptInterface public void speakNative(String t) { voice.speak(t); }
     @JavascriptInterface public void stopSpeakNative() { voice.stopSpeaking(); }
-    @JavascriptInterface public void setVoiceMuted(boolean muted) { voice.setMuted(muted); }
+    @JavascriptInterface public void setVoiceMuted(boolean m) { voice.setMuted(m); }
     @JavascriptInterface public void pauseVoicePlayback() { voice.pausePlayback(); }
     @JavascriptInterface public void resumeVoicePlayback() { voice.resumePlayback(); }
 
     @JavascriptInterface public void startNativeMic() {
         voice.startListening(new VoiceController.ListenCallback() {
             @Override public void onReady() { emitJs("onNativeVoiceEvent", "{\"type\":\"ready\"}"); }
-            @Override public void onPartial(String text) {
-                try { emitJs("onNativeVoiceEvent", new JSONObject().put("type", "partial").put("text", text).toString()); } catch (Exception ignored) {}
-            }
-            @Override public void onResult(String text) {
-                try { emitJs("onNativeVoiceEvent", new JSONObject().put("type", "result").put("text", text).toString()); } catch (Exception ignored) {}
-            }
-            @Override public void onError(String message) {
-                try { emitJs("onNativeVoiceEvent", new JSONObject().put("type", "error").put("error", message).toString()); } catch (Exception ignored) {}
-            }
+            @Override public void onPartial(String t) { try { emitJs("onNativeVoiceEvent", new JSONObject().put("type", "partial").put("text", t).toString()); } catch (Exception ignored) {} }
+            @Override public void onResult(String t) { try { emitJs("onNativeVoiceEvent", new JSONObject().put("type", "result").put("text", t).toString()); } catch (Exception ignored) {} }
+            @Override public void onError(String e) { try { emitJs("onNativeVoiceEvent", new JSONObject().put("type", "error").put("error", e).toString()); } catch (Exception ignored) {} }
         });
     }
-
     @JavascriptInterface public void stopNativeMic() { voice.stopListening(); }
 }
