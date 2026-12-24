@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Autonomous multi-step Android screen-control agent powered by Gemini.
- * Reads live screen nodes (+ optional vision screenshot), asks Gemini for the next action,
- * executes it via TalimAccessibilityService, and stops safely on completion or sensitive actions.
+ * Enforces sensitive-screen guard BEFORE every auto-action (OTP, payment, UPI, passwords),
+ * uses node-first click/scroll actions, and deterministic app launching with clear errors.
  */
 public class ScreenAgentController {
     private static final String TAG = "TalimAgent";
@@ -37,15 +37,11 @@ public class ScreenAgentController {
         this.supabase = supabase;
     }
 
-    public boolean isRunning() {
-        return running.get();
-    }
+    public boolean isRunning() { return running.get(); }
 
     public void stop() {
         running.set(false);
-        if (worker != null) {
-            worker.interrupt();
-        }
+        if (worker != null) worker.interrupt();
     }
 
     public void runGoalAsync(String goal, boolean useVision, AgentCallback callback) {
@@ -54,7 +50,7 @@ public class ScreenAgentController {
             return;
         }
         if (!TalimAccessibilityService.isRunning()) {
-            if (callback != null) callback.onFinished(false, "Accessibility (Screen Control) OFF hai — Control tab se enable karo.");
+            if (callback != null) callback.onFinished(false, "Accessibility (Screen Control) live connected nahi hai — Control tab se enable karo.");
             return;
         }
         if (running.getAndSet(true)) {
@@ -73,9 +69,15 @@ public class ScreenAgentController {
                     }
 
                     TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
+                    // Enforce live sensitive-screen guard BEFORE asking/executing auto-actions
+                    if (snap.sensitive && step > 1) {
+                        supabase.logAgentStepAsync(goal, step, "guard_pause", snap.sensitiveReason, snap.packageName, "paused");
+                        finish(callback, false, "Safety guard paused: " + snap.sensitiveReason + ". Please complete manually.");
+                        return;
+                    }
+
                     String jpeg = null;
-                    boolean needVision = useVision || snap.elements.size() < 4;
-                    if (needVision && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true)) {
+                    if ((useVision || snap.elements.size() < 4) && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true)) {
                         jpeg = acc.captureScreenshotBase64(720, 62);
                     }
 
@@ -105,30 +107,37 @@ public class ScreenAgentController {
                     float x2 = (float) cmd.optDouble("x2", 0);
                     float y2 = (float) cmd.optDouble("y2", 0);
 
-                    if (callback != null) {
-                        callback.onStep(step, action, statusReply.isEmpty() ? action : statusReply, reply.latencyMs);
-                    }
-                    supabase.logAgentStepAsync(goal, step, action, thought, snap.packageName, "exec");
-
                     if (action.equals("done")) {
+                        if (callback != null) callback.onStep(step, action, statusReply, reply.latencyMs);
+                        supabase.logAgentStepAsync(goal, step, action, thought, snap.packageName, "done");
                         finish(callback, true, statusReply.isEmpty() ? "Task complete ho gaya!" : statusReply);
                         return;
                     }
                     if (action.equals("ask_user")) {
+                        supabase.logAgentStepAsync(goal, step, action, thought, snap.packageName, "paused");
                         finish(callback, false, "User confirmation needed: " + statusReply);
                         return;
                     }
 
-                    // Safety guardrail: block automatic confirmation on sensitive actions
-                    if (isSensitiveAction(action, textArg, thought, statusReply, snap, idx)) {
-                        finish(callback, false, "Safety pause: sensitive action detect hua (" + (statusReply.isEmpty() ? "payment/password/delete" : statusReply) + "). Khud confirm karo.");
+                    // Block auto-interaction on sensitive screens even at step 1 (except open_app to leave it)
+                    if (snap.sensitive && !action.equals("open_app") && !action.equals("home") && !action.equals("back")) {
+                        supabase.logAgentStepAsync(goal, step, "guard_pause", snap.sensitiveReason, snap.packageName, "paused");
+                        finish(callback, false, "Safety guard paused: " + snap.sensitiveReason + ". Please complete manually.");
                         return;
                     }
 
-                    boolean acted = executeStep(acc, action, idx, textArg, x, y, x2, y2);
-                    stepHistory.add(action + (idx >= 0 ? "[" + idx + "]" : "") + (!textArg.isEmpty() ? " '" + textArg + "'" : "") + " -> " + (acted ? "ok" : "fail"));
+                    // Execute with structured detail
+                    String stepNote = statusReply.isEmpty() ? action : statusReply;
+                    String outcome = executeStepDetailed(acc, action, idx, textArg, x, y, x2, y2);
+                    if (outcome.startsWith("GUARD:")) {
+                        finish(callback, false, outcome.substring(6).trim());
+                        return;
+                    }
 
-                    // Give Android UI time to settle after navigation/tap
+                    if (callback != null) callback.onStep(step, action, stepNote + " [" + outcome + "]", reply.latencyMs);
+                    supabase.logAgentStepAsync(goal, step, action, thought + " | " + outcome, snap.packageName, outcome.startsWith("OK") ? "ok" : "warn");
+                    stepHistory.add(action + (idx >= 0 ? "[" + idx + "]" : "") + (!textArg.isEmpty() ? " '" + textArg + "'" : "") + " -> " + outcome);
+
                     long waitMs = action.equals("open_app") ? 1400 : (action.equals("wait") ? 1100 : 750);
                     Thread.sleep(waitMs);
                 }
@@ -145,91 +154,72 @@ public class ScreenAgentController {
         worker.start();
     }
 
-    private boolean executeStep(
-            TalimAccessibilityService acc,
-            String action,
-            int idx,
-            String text,
-            float x,
-            float y,
-            float x2,
-            float y2
+    private String executeStepDetailed(
+            TalimAccessibilityService acc, String action, int idx, String text,
+            float x, float y, float x2, float y2
     ) {
+        TalimAccessibilityService.ActionResult r;
         switch (action) {
             case "tap_node":
-                return acc.tapNodeByIndex(idx);
+                r = acc.clickNodeByIndexDetailed(idx);
+                if (r.sensitiveBlocked) return "GUARD: " + r.reason;
+                return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
             case "tap_text":
-                return acc.tapByText(text);
+                r = acc.clickNodeByTextDetailed(text);
+                if (r.sensitiveBlocked) return "GUARD: " + r.reason;
+                return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
             case "tap_xy":
-                return acc.tap(x, y);
+                return acc.tap(x, y) ? "OK:tap_xy" : "FAIL:tap_xy";
             case "type_node":
-                return acc.typeIntoNode(idx, text);
+                r = acc.typeIntoNodeDetailed(idx, text);
+                if (r.sensitiveBlocked) return "GUARD: " + r.reason;
+                return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
             case "type_text":
-                return acc.typeIntoFocused(text);
+                r = acc.typeIntoFocusedDetailed(text);
+                if (r.sensitiveBlocked) return "GUARD: " + r.reason;
+                return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
             case "swipe":
-                return acc.swipe(x, y, x2, y2, 320);
+                return acc.swipe(x, y, x2, y2, 320) ? "OK:swipe" : "FAIL:swipe";
             case "scroll_down":
-                return acc.scrollDown();
+                r = acc.scrollNodeOrGestureDetailed("down");
+                return (r.ok ? "OK:" : "FAIL:") + r.method;
             case "scroll_up":
-                return acc.scrollUp();
+                r = acc.scrollNodeOrGestureDetailed("up");
+                return (r.ok ? "OK:" : "FAIL:") + r.method;
             case "scroll_left":
-                return acc.scrollLeft();
+                r = acc.scrollNodeOrGestureDetailed("left");
+                return (r.ok ? "OK:" : "FAIL:") + r.method;
             case "scroll_right":
-                return acc.scrollRight();
+                r = acc.scrollNodeOrGestureDetailed("right");
+                return (r.ok ? "OK:" : "FAIL:") + r.method;
             case "open_app":
-                return device.openApp(text);
+                JSONObject lr = device.openAppDetailed(text);
+                return lr.optBoolean("ok", false)
+                        ? "OK:" + lr.optString("method") + " " + lr.optString("packageName")
+                        : "FAIL:" + lr.optString("error");
             case "back":
-                return acc.performGlobal("back");
+                return acc.performGlobal("back") ? "OK:back" : "FAIL:back";
             case "home":
-                return acc.performGlobal("home");
+                return acc.performGlobal("home") ? "OK:home" : "FAIL:home";
+            case "recents":
+                return acc.performGlobal("recents") ? "OK:recents" : "FAIL:recents";
             case "enter":
-                return acc.pressEnterOnFocused();
+                return acc.pressEnterOnFocused() ? "OK:enter" : "FAIL:enter";
             case "wait":
-                return true;
+                return "OK:wait";
             default:
-                return false;
+                return "FAIL:unknown_action";
         }
-    }
-
-    private boolean isSensitiveAction(
-            String action,
-            String textArg,
-            String thought,
-            String reply,
-            TalimAccessibilityService.ScreenSnapshot snap,
-            int idx
-    ) {
-        if (!action.startsWith("tap") && !action.startsWith("type")) return false;
-        String targetLabel = "";
-        if (idx >= 0 && snap != null && idx < snap.elements.size()) {
-            TalimAccessibilityService.ScreenElement el = snap.elements.get(idx);
-            if (el.isPassword) return true;
-            targetLabel = el.bestLabel();
-        }
-        String combined = (targetLabel + " " + thought + " " + reply).toLowerCase(Locale.ROOT);
-        String[] sensitive = {
-                "pay now", "send money", "confirm payment", "proceed to pay", "upi pin",
-                "transfer", "delete account", "factory reset", "erase all", "format",
-                "uninstall", "enter pin", "enter password", "otp"
-        };
-        for (String s : sensitive) {
-            if (combined.contains(s)) return true;
-        }
-        return false;
     }
 
     private JSONObject parseJsonLoose(String raw) {
         if (raw == null) return null;
         String s = raw.trim();
-        try {
-            return new JSONObject(s);
-        } catch (Exception ignored) {}
+        try { return new JSONObject(s); } catch (Exception ignored) {}
         int start = s.indexOf('{');
         int end = s.lastIndexOf('}');
         if (start >= 0 && end > start) {
-            try {
-                return new JSONObject(s.substring(start, end + 1));
-            } catch (Exception ignored) {}
+            try { return new JSONObject(s.substring(start, end + 1)); } catch (Exception ignored) {}
         }
         return null;
     }

@@ -21,7 +21,8 @@ import java.util.List;
 
 /**
  * Fullscreen hardware-accelerated WebView host for Talim AI with native AndroidBridge,
- * runtime permissions, microphone WebRTC grant, and instant Gemini TLS warmup.
+ * DiagnosticEngine auto re-scan hooks, VoicePackManager, synced playback listener,
+ * runtime permissions, and instant Gemini TLS warmup.
  */
 public class MainActivity extends Activity {
     private static final int REQ_RUNTIME_PERMS = 1001;
@@ -30,9 +31,11 @@ public class MainActivity extends Activity {
     private SecurePrefs prefs;
     private DeviceController device;
     private GeminiClient gemini;
+    private VoicePackManager voicePack;
     private VoiceController voice;
     private SupabaseSyncClient supabase;
     private ScreenAgentController agent;
+    private DiagnosticEngine diagnostics;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -45,11 +48,12 @@ public class MainActivity extends Activity {
         prefs = new SecurePrefs(this);
         device = new DeviceController(this);
         gemini = new GeminiClient(prefs);
-        voice = new VoiceController(this, prefs);
+        voicePack = new VoicePackManager(this, prefs);
+        voice = new VoiceController(this, prefs, voicePack);
         supabase = new SupabaseSyncClient(prefs);
         agent = new ScreenAgentController(gemini, device, prefs, supabase);
+        diagnostics = new DiagnosticEngine(prefs, device, supabase, voice, voicePack);
 
-        // Pre-warm TLS 1.3 socket to Gemini API immediately for fastest first reply!
         gemini.warmUpAsync();
 
         webView = new WebView(this);
@@ -78,16 +82,22 @@ public class MainActivity extends Activity {
                 Uri uri = request.getUrl();
                 String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
                 if (scheme.equals("http") || scheme.equals("https") || scheme.equals("tel") || scheme.equals("mailto")) {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                    } catch (Throwable ignored) {}
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Throwable ignored) {}
                     return true;
                 }
                 return false;
             }
         });
 
-        AndroidBridge bridge = new AndroidBridge(this, webView, prefs, device, gemini, agent, voice, supabase);
+        voice.setPlaybackStateListener(stateJson -> runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript("if (window.onNativePlaybackState) window.onNativePlaybackState(" + stateJson.toString() + ");", null);
+            }
+        }));
+
+        AndroidBridge bridge = new AndroidBridge(
+                this, webView, prefs, device, gemini, agent, voice, voicePack, supabase, diagnostics
+        );
         webView.addJavascriptInterface(bridge, "AndroidBridge");
 
         setContentView(webView);
@@ -98,7 +108,11 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (webView != null) {
-            webView.evaluateJavascript("if (window.refreshNativeStatus) window.refreshNativeStatus();", null);
+            webView.evaluateJavascript(
+                    "if (window.refreshNativeStatus) window.refreshNativeStatus();"
+                            + "if (window.onNativeAutoRescan) window.onNativeAutoRescan('resume');",
+                    null
+            );
         }
     }
 
@@ -120,17 +134,18 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (webView != null) {
-            webView.evaluateJavascript("if (window.refreshNativeStatus) window.refreshNativeStatus();", null);
+            webView.evaluateJavascript(
+                    "if (window.refreshNativeStatus) window.refreshNativeStatus();"
+                            + "if (window.onNativeAutoRescan) window.onNativeAutoRescan('permission');",
+                    null
+            );
         }
     }
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
-        }
+        if (webView != null && webView.canGoBack()) webView.goBack();
+        else super.onBackPressed();
     }
 
     @Override

@@ -1,6 +1,7 @@
 package com.talim.ai;
 
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
@@ -20,23 +21,33 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONObject;
+
 /**
- * Draggable Floating Talim AI Orb overlay that stays above ANY app:
- * - Tap orb to toggle compact quick-control bar: Read Screen, Voice Cmd, Stop, Open App.
- * - Live floating status pill displays Gemini fast replies & screen-agent steps.
- * - Instant Stop button halts autonomous screen actions immediately.
+ * Draggable Floating Talim AI Orb overlay using the bundled app brand logo drawable
+ * (NO "T" monogram circle), subtle theme ring, quick-action bar, and notification
+ * playback controls (Mute/Unmute, Pause/Resume, Stop) synced with VoiceController.
  */
 public class FloatingOrbService extends Service {
+    public static final String ACTION_TOGGLE_MUTE = "com.talim.ai.orb.TOGGLE_MUTE";
+    public static final String ACTION_TOGGLE_PAUSE = "com.talim.ai.orb.TOGGLE_PAUSE";
+    public static final String ACTION_STOP_PLAYBACK = "com.talim.ai.orb.STOP_PLAYBACK";
+    public static final String ACTION_UPDATE_THEME = "com.talim.ai.orb.UPDATE_THEME";
+    public static final String EXTRA_ACCENT = "accent_hex";
+
     private static final int NOTIF_ID = 4201;
     private static volatile boolean running = false;
 
     private WindowManager wm;
     private LinearLayout rootPanel;
     private LinearLayout actionBar;
-    private TextView orbButton;
+    private FrameLayout orbFrame;
+    private GradientDrawable orbRingBg;
     private TextView statusPill;
     private WindowManager.LayoutParams params;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -44,6 +55,7 @@ public class FloatingOrbService extends Service {
     private SecurePrefs prefs;
     private GeminiClient gemini;
     private DeviceController device;
+    private VoicePackManager voicePack;
     private VoiceController voice;
     private SupabaseSyncClient supabase;
     private ScreenAgentController agent;
@@ -53,9 +65,7 @@ public class FloatingOrbService extends Service {
     private int startX, startY;
     private boolean moved = false;
 
-    public static boolean isRunning() {
-        return running;
-    }
+    public static boolean isRunning() { return running; }
 
     @Override
     public void onCreate() {
@@ -63,11 +73,14 @@ public class FloatingOrbService extends Service {
         prefs = new SecurePrefs(this);
         gemini = new GeminiClient(prefs);
         device = new DeviceController(this);
-        voice = new VoiceController(this, prefs);
+        voicePack = new VoicePackManager(this, prefs);
+        voice = new VoiceController(this, prefs, voicePack);
         supabase = new SupabaseSyncClient(prefs);
         agent = new ScreenAgentController(gemini, device, prefs, supabase);
 
-        startAsForeground();
+        voice.setPlaybackStateListener(state -> mainHandler.post(() -> updateNotification(state)));
+
+        startAsForeground(voice.getVoiceStatusJson());
         if (!Settings.canDrawOverlays(this)) {
             stopSelf();
             return;
@@ -77,21 +90,72 @@ public class FloatingOrbService extends Service {
         gemini.warmUpAsync();
     }
 
-    private void startAsForeground() {
-        Intent openIntent = new Intent(this, MainActivity.class);
-        PendingIntent pi = PendingIntent.getActivity(
-                this, 0, openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && intent.getAction() != null) {
+            switch (intent.getAction()) {
+                case ACTION_TOGGLE_MUTE:
+                    voice.setMuted(!voice.isMuted());
+                    showStatus(voice.isMuted() ? "Voice muted" : "Voice unmuted");
+                    break;
+                case ACTION_TOGGLE_PAUSE:
+                    JSONObject st = voice.getVoiceStatusJson();
+                    if ("paused".equals(st.optString("playbackState"))) voice.resumePlayback();
+                    else voice.pausePlayback();
+                    break;
+                case ACTION_STOP_PLAYBACK:
+                    agent.stop();
+                    voice.stopSpeaking();
+                    showStatus("Stopped");
+                    break;
+                case ACTION_UPDATE_THEME:
+                    applyOrbAccent(intent.getStringExtra(EXTRA_ACCENT));
+                    break;
+                default:
+                    break;
+            }
+        }
+        return START_STICKY;
+    }
 
-        Notification notif = new Notification.Builder(this, TalimApp.CHANNEL_ORB)
+    private Notification buildNotification(JSONObject voiceState) {
+        boolean muted = voiceState != null && voiceState.optBoolean("muted", false);
+        String pb = voiceState != null ? voiceState.optString("playbackState", "idle") : "idle";
+
+        Intent openIntent = new Intent(this, MainActivity.class);
+        PendingIntent openPi = PendingIntent.getActivity(
+                this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        PendingIntent mutePi = serviceActionPi(ACTION_TOGGLE_MUTE, 1);
+        PendingIntent pausePi = serviceActionPi(ACTION_TOGGLE_PAUSE, 2);
+        PendingIntent stopPi = serviceActionPi(ACTION_STOP_PLAYBACK, 3);
+
+        String subtitle = "muted".equals(pb) ? "Muted — tap Unmute to speak"
+                : ("paused".equals(pb) ? "Speech paused"
+                : ("playing".equals(pb) ? "Speaking (" + voiceState.optString("activeSource", "tts") + ")"
+                : "Floating orb ready for voice & screen control"));
+
+        return new Notification.Builder(this, TalimApp.CHANNEL_ORB)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("Talim AI Active")
-                .setContentText("Floating orb ready for voice & screen control")
-                .setContentIntent(pi)
+                .setContentText(subtitle)
+                .setContentIntent(openPi)
                 .setOngoing(true)
+                .addAction(new Notification.Action.Builder(null, muted ? "Unmute" : "Mute", mutePi).build())
+                .addAction(new Notification.Action.Builder(null, "paused".equals(pb) ? "Resume" : "Pause", pausePi).build())
+                .addAction(new Notification.Action.Builder(null, "Stop", stopPi).build())
                 .build();
+    }
 
+    private PendingIntent serviceActionPi(String action, int reqCode) {
+        Intent i = new Intent(this, FloatingOrbService.class).setAction(action);
+        return PendingIntent.getService(
+                this, reqCode, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
+    private void startAsForeground(JSONObject voiceState) {
+        Notification notif = buildNotification(voiceState);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } else {
@@ -99,10 +163,28 @@ public class FloatingOrbService extends Service {
         }
     }
 
+    private void updateNotification(JSONObject voiceState) {
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) nm.notify(NOTIF_ID, buildNotification(voiceState));
+        } catch (Throwable ignored) {}
+    }
+
     private int dp(int v) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()
         ));
+    }
+
+    private void applyOrbAccent(String hex) {
+        if (orbRingBg == null) return;
+        int ringColor;
+        try {
+            ringColor = Color.parseColor(hex != null && !hex.isEmpty() ? hex : prefs.getString(SecurePrefs.K_ORB_ACCENT, "#FF424E"));
+        } catch (Throwable ignored) {
+            ringColor = Color.parseColor("#FF424E");
+        }
+        orbRingBg.setStroke(dp(2), ringColor);
     }
 
     private void buildOverlay() {
@@ -113,7 +195,6 @@ public class FloatingOrbService extends Service {
         rootPanel.setOrientation(LinearLayout.VERTICAL);
         rootPanel.setGravity(Gravity.END);
 
-        // Main row: optional quick-action bar + glowing draggable orb
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -149,30 +230,35 @@ public class FloatingOrbService extends Service {
         barLp.rightMargin = dp(8);
         topRow.addView(actionBar, barLp);
 
-        orbButton = new TextView(this);
-        orbButton.setText("T");
-        orbButton.setTextColor(Color.WHITE);
-        orbButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        orbButton.setTypeface(Typeface.DEFAULT_BOLD);
-        orbButton.setGravity(Gravity.CENTER);
-        GradientDrawable orbBg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.parseColor("#FF424E"), Color.parseColor("#3B82F6")}
-        );
-        orbBg.setShape(GradientDrawable.OVAL);
-        orbBg.setStroke(dp(2), Color.parseColor("#BFFFFFFF"));
-        orbButton.setBackground(orbBg);
-        orbButton.setElevation(dp(8));
+        // Bundled brand logo inside circular theme ring (NO "T" monogram!)
+        orbFrame = new FrameLayout(this);
+        orbRingBg = new GradientDrawable();
+        orbRingBg.setShape(GradientDrawable.OVAL);
+        orbRingBg.setColor(Color.parseColor("#E6140D18"));
+        applyOrbAccent(prefs.getString(SecurePrefs.K_ORB_ACCENT, "#FF424E"));
+        orbFrame.setBackground(orbRingBg);
+        orbFrame.setElevation(dp(8));
+        orbFrame.setPadding(dp(8), dp(8), dp(8), dp(8));
 
-        LinearLayout.LayoutParams orbLp = new LinearLayout.LayoutParams(dp(52), dp(52));
-        topRow.addView(orbButton, orbLp);
+        ImageView logoView = new ImageView(this);
+        logoView.setImageResource(R.drawable.ic_talim_logo);
+        logoView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logoView.setAdjustViewBounds(true);
+        logoView.setContentDescription("Talim AI");
+        FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER
+        );
+        orbFrame.addView(logoView, logoLp);
+
+        LinearLayout.LayoutParams orbLp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        topRow.addView(orbFrame, orbLp);
         rootPanel.addView(topRow);
 
         statusPill = new TextView(this);
         statusPill.setVisibility(View.GONE);
         statusPill.setTextColor(Color.WHITE);
         statusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        statusPill.setMaxWidth(dp(250));
+        statusPill.setMaxWidth(dp(260));
         statusPill.setPadding(dp(12), dp(7), dp(12), dp(7));
         GradientDrawable pillBg = new GradientDrawable();
         pillBg.setColor(Color.parseColor("#E60F0B16"));
@@ -196,7 +282,7 @@ public class FloatingOrbService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         params.gravity = Gravity.TOP | Gravity.START;
-        params.x = dm.widthPixels - dp(66);
+        params.x = dm.widthPixels - dp(70);
         params.y = dm.heightPixels / 3;
 
         attachDragAndTap();
@@ -228,7 +314,7 @@ public class FloatingOrbService extends Service {
     }
 
     private void attachDragAndTap() {
-        orbButton.setOnTouchListener((v, event) -> {
+        orbFrame.setOnTouchListener((v, event) -> {
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN:
                     startTouchX = event.getRawX();
@@ -248,9 +334,7 @@ public class FloatingOrbService extends Service {
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
-                    if (!moved) {
-                        toggleBar(!expanded);
-                    }
+                    if (!moved) toggleBar(!expanded);
                     return true;
                 default:
                     return false;
@@ -276,16 +360,15 @@ public class FloatingOrbService extends Service {
         TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
         if (acc == null) {
             showStatus("Accessibility OFF — enable Screen Control in Talim AI");
-            voice.speak("Accessibility service on karo.");
+            voice.speak("Accessibility screen control on karo.");
             return;
         }
         showStatus("Reading screen with Gemini...");
+        voice.speak("Screen padh raha hoon.");
         new Thread(() -> {
             TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
-            String jpeg = null;
-            if (snap.elements.size() < 5 && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true)) {
-                jpeg = acc.captureScreenshotBase64(720, 62);
-            }
+            String jpeg = (snap.elements.size() < 5 && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true))
+                    ? acc.captureScreenshotBase64(720, 62) : null;
             GeminiClient.GeminiReply reply = gemini.readAndExplainScreen(null, snap, jpeg);
             if (reply.ok) {
                 showStatus(reply.text + " (" + reply.latencyMs + "ms)");
@@ -317,8 +400,7 @@ public class FloatingOrbService extends Service {
         supabase.logHistoryAsync(text, "orb");
 
         if (q.contains("screen") && (q.contains("padh") || q.contains("read") || q.contains("kya hai") || q.contains("explain"))) {
-            readCurrentScreen();
-            return;
+            readCurrentScreen(); return;
         }
         if (q.contains("notification") && (q.contains("padh") || q.contains("read") || q.contains("batao"))) {
             String summary = TalimNotificationListener.getRecentReadableSummary(5);
@@ -332,27 +414,11 @@ public class FloatingOrbService extends Service {
             voice.speak("Flashlight toggle kar di.");
             return;
         }
-        if (q.contains("home") && q.length() < 18) {
-            device.executeAction("go_home");
-            showStatus("Home");
-            return;
-        }
-        if (q.contains("back") && q.length() < 18) {
-            device.executeAction("go_back");
-            showStatus("Back");
-            return;
-        }
-        if (q.contains("scroll down") || q.contains("neeche scroll")) {
-            device.executeAction("scroll_down");
-            showStatus("Scrolled down");
-            return;
-        }
-        if (q.contains("scroll up") || q.contains("upar scroll")) {
-            device.executeAction("scroll_up");
-            showStatus("Scrolled up");
-            return;
-        }
-        // Trigger autonomous screen agent when user gives a multi-step device/screen task
+        if (q.contains("home") && q.length() < 18) { device.executeAction("go_home"); showStatus("Home"); return; }
+        if (q.contains("back") && q.length() < 18) { device.executeAction("go_back"); showStatus("Back"); return; }
+        if (q.contains("scroll down") || q.contains("neeche scroll")) { device.executeAction("scroll_down"); showStatus("Scrolled down"); return; }
+        if (q.contains("scroll up") || q.contains("upar scroll")) { device.executeAction("scroll_up"); showStatus("Scrolled up"); return; }
+
         if (q.contains("khol") || q.contains("open ") || q.contains("tap ") || q.contains("click ")
                 || q.contains("search ") || q.contains("type ") || q.contains("likh") || q.contains("bhejo")) {
             agent.runGoalAsync(text, false, new ScreenAgentController.AgentCallback() {
@@ -367,7 +433,6 @@ public class FloatingOrbService extends Service {
             return;
         }
 
-        // Default: ultra-fast Gemini chat reply with current screen context
         new Thread(() -> {
             TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
             String screenCtx = acc != null ? acc.captureScreenSnapshot().compactText : "";
@@ -391,8 +456,5 @@ public class FloatingOrbService extends Service {
         super.onDestroy();
     }
 
-    @Override
-    public IBinder onBind(Intent intent) {
-        return null;
-    }
+    @Override public IBinder onBind(Intent intent) { return null; }
 }

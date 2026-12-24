@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="160"
+    android:viewportHeight="160">
+    <!-- Tightly framed centered brand logo for circular orbs/avatars (no cropping or stretching) -->
+    <!-- Antenna -->
+    <path android:fillColor="#FF424E" android:pathData="M62,16h36a6,6 0 0 1 6,6v0a6,6 0 0 1 -6,6h-36a6,6 0 0 1 -6,-6v0a6,6 0 0 1 6,-6z" />
+    <!-- Ear Pods -->
+    <path android:fillColor="#CBD5E1" android:pathData="M24,44h7a5,5 0 0 1 5,5v18a5,5 0 0 1 -5,5h-7a5,5 0 0 1 -5,-5v-18a5,5 0 0 1 5,-5z" />
+    <path android:fillColor="#CBD5E1" android:pathData="M129,44h7a5,5 0 0 1 5,5v18a5,5 0 0 1 -5,5h-7a5,5 0 0 1 -5,-5v-18a5,5 0 0 1 5,-5z" />
+    <!-- Head -->
+    <path android:fillColor="#F8FAFC" android:pathData="M60,30h40a28,28 0 0 1 28,28v4a28,28 0 0 1 -28,28h-40a28,28 0 0 1 -28,-28v-4a28,28 0 0 1 28,-28z" />
+    <!-- Dark Glass Visor -->
+    <path android:fillColor="#111827" android:pathData="M59,44h42a16,16 0 0 1 16,16v0a16,16 0 0 1 -16,16h-42a16,16 0 0 1 -16,-16v0a16,16 0 0 1 16,-16z" />
+    <!-- Glowing Eyes -->
+    <path android:fillColor="#FF4D4F" android:pathData="M59,56h10a4,4 0 0 1 4,4v0a4,4 0 0 1 -4,4h-10a4,4 0 0 1 -4,-4v0a4,4 0 0 1 4,-4z" />
+    <path android:fillColor="#FF4D4F" android:pathData="M91,56h10a4,4 0 0 1 4,4v0a4,4 0 0 1 -4,4h-10a4,4 0 0 1 -4,-4v0a4,4 0 0 1 4,-4z" />
+    <!-- Body -->
+    <path android:fillColor="#E2E8F0" android:pathData="M45,98h70c5,26 -7,48 -35,48s-40,-22 -35,-48z" />
+    <!-- Floating Arms -->
+    <path android:fillColor="#F1F5F9" android:pathData="M29,101a9,20 0 1 0 0,38a9,20 0 1 0 0,-38z" />
+    <path android:fillColor="#F1F5F9" android:pathData="M131,101a9,20 0 1 0 0,38a9,20 0 1 0 0,-38z" />
+    <!-- Glowing Chest Core -->
+    <path android:fillColor="#1E293B" android:pathData="M80,108a13,13 0 1 0 0,26a13,13 0 1 0 0,-26z" />
+    <path android:fillColor="#FF424E" android:pathData="M80,113a8,8 0 1 0 0,16a8,8 0 1 0 0,-16z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.85" android:pathData="M77,116a2.5,2.5 0 1 0 0,5a2.5,2.5 0 1 0 0,-5z" />
+</vector>

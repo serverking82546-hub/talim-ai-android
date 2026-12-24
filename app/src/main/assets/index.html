@@ -1032,7 +1032,21 @@
     <section id="screen-home" class="screen">
       <div class="header-row">
         <div class="user-chip" onclick="goScreen('screen-profile')">
-          <div class="avatar" id="dash-avatar">T</div>
+          <div class="avatar" id="dash-avatar" style="background:rgba(15,10,18,0.85);"><svg viewBox="0 0 160 160" width="100%" height="100%" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Talim AI logo" style="display:block; padding:4px;">
+  <rect x="56" y="16" width="48" height="12" rx="6" fill="var(--accent, #ff424e)"/>
+  <rect x="19" y="44" width="12" height="28" rx="5" fill="#CBD5E1"/>
+  <rect x="129" y="44" width="12" height="28" rx="5" fill="#CBD5E1"/>
+  <rect x="32" y="30" width="96" height="60" rx="28" fill="#F8FAFC"/>
+  <rect x="43" y="44" width="74" height="32" rx="16" fill="#111827"/>
+  <rect x="59" y="56" width="14" height="8" rx="4" fill="var(--accent, #ff4d4f)"/>
+  <rect x="91" y="56" width="14" height="8" rx="4" fill="var(--accent, #ff4d4f)"/>
+  <path d="M45 98h70c5 26-7 48-35 48s-40-22-35-48z" fill="#E2E8F0"/>
+  <ellipse cx="29" cy="120" rx="9" ry="19" fill="#F1F5F9"/>
+  <ellipse cx="131" cy="120" rx="9" ry="19" fill="#F1F5F9"/>
+  <circle cx="80" cy="121" r="13" fill="#1E293B"/>
+  <circle cx="80" cy="121" r="8" fill="var(--accent, #ff424e)"/>
+  <circle cx="77" cy="118.5" r="2.5" fill="#FFFFFF" opacity="0.85"/>
+</svg></div>
           <div class="user-meta">
             <h3 id="dash-name">Hello, Taleem</h3>
             <p id="dash-location">Lucknow, India ▾</p>
@@ -1151,6 +1165,9 @@
         <div class="cmd-chips" style="margin-bottom:8px;">
           <button class="cmd-chip" id="voice-gender-btn" onclick="toggleVoiceGender()">🎙️ Voice: Male</button>
           <button class="cmd-chip" id="wake-mode-btn" onclick="toggleAlwaysOnMic()">♾️ Talim Mic: OFF</button>
+          <button class="cmd-chip" id="voice-mute-btn" onclick="toggleVoiceMute()">🔊 Unmuted</button>
+          <button class="cmd-chip" id="voice-pause-btn" onclick="toggleVoicePause()">⏸️ Pause</button>
+          <button class="cmd-chip" onclick="stopSpeaking()">⏹️ Stop</button>
           <button class="cmd-chip" onclick="runDeviceAction('open_youtube')">YouTube</button>
           <button class="cmd-chip" onclick="runDeviceAction('open_whatsapp')">WhatsApp</button>
           <button class="cmd-chip" onclick="runDeviceAction('toggle_torch')">Torch</button>
@@ -1206,6 +1223,16 @@
             <p id="scan-summary" style="font-size:11.5px; color:var(--text-secondary);">Tap Scan to detect missing permissions &amp; config.</p>
           </div>
           <button class="glass-btn primary" style="padding:8px 14px; font-size:12px;" onclick="runSelfScan()">Scan Now</button>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+          <div style="padding:8px 10px; border-radius:12px; background:rgba(255,255,255,0.06); border:1px solid var(--glass-border); font-size:11px;">
+            <div style="color:var(--text-secondary); margin-bottom:2px;">Screen Reading</div>
+            <div id="cap-read-status" style="font-weight:700;">Checking…</div>
+          </div>
+          <div style="padding:8px 10px; border-radius:12px; background:rgba(255,255,255,0.06); border:1px solid var(--glass-border); font-size:11px;">
+            <div style="color:var(--text-secondary); margin-bottom:2px;">Screen Control</div>
+            <div id="cap-ctrl-status" style="font-weight:700;">Checking…</div>
+          </div>
         </div>
         <div id="scan-results" style="display:flex; flex-direction:column; gap:6px;"></div>
       </div>
@@ -1280,7 +1307,21 @@
       <!-- Profile Editor -->
       <div class="glass" style="padding:16px; margin-bottom:14px;">
         <div style="display:flex; align-items:center; gap:12px; margin-bottom:12px;">
-          <div class="avatar" style="width:54px; height:54px; font-size:21px;" id="prof-avatar">T</div>
+          <div class="avatar" style="width:54px; height:54px; background:rgba(15,10,18,0.85);" id="prof-avatar"><svg viewBox="0 0 160 160" width="100%" height="100%" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Talim AI logo" style="display:block; padding:4px;">
+  <rect x="56" y="16" width="48" height="12" rx="6" fill="var(--accent, #ff424e)"/>
+  <rect x="19" y="44" width="12" height="28" rx="5" fill="#CBD5E1"/>
+  <rect x="129" y="44" width="12" height="28" rx="5" fill="#CBD5E1"/>
+  <rect x="32" y="30" width="96" height="60" rx="28" fill="#F8FAFC"/>
+  <rect x="43" y="44" width="74" height="32" rx="16" fill="#111827"/>
+  <rect x="59" y="56" width="14" height="8" rx="4" fill="var(--accent, #ff4d4f)"/>
+  <rect x="91" y="56" width="14" height="8" rx="4" fill="var(--accent, #ff4d4f)"/>
+  <path d="M45 98h70c5 26-7 48-35 48s-40-22-35-48z" fill="#E2E8F0"/>
+  <ellipse cx="29" cy="120" rx="9" ry="19" fill="#F1F5F9"/>
+  <ellipse cx="131" cy="120" rx="9" ry="19" fill="#F1F5F9"/>
+  <circle cx="80" cy="121" r="13" fill="#1E293B"/>
+  <circle cx="80" cy="121" r="8" fill="var(--accent, #ff424e)"/>
+  <circle cx="77" cy="118.5" r="2.5" fill="#FFFFFF" opacity="0.85"/>
+</svg></div>
           <div>
             <h4 id="prof-title" style="font-size:16px;">Taleem</h4>
             <p id="prof-sub" style="font-size:12px; color:var(--text-secondary);">Local + Supabase Sync Ready</p>
@@ -1396,6 +1437,37 @@
         </div>
       </div>
 
+      <!-- Voice & Downloadable Offline TTS Pack Card -->
+      <div class="glass" style="padding:16px; margin-bottom:14px;">
+        <div class="section-head" style="margin-top:0;">
+          <h4>🔊 Voice &amp; Offline TTS Pack</h4>
+          <span class="badge-pill" id="voice-pack-badge">Missing</span>
+        </div>
+        <p id="voice-pack-detail" style="font-size:12px; color:var(--text-secondary); margin-bottom:10px; line-height:1.4;">
+          Checking native Android TTS voices and offline pack integrity...
+        </p>
+        <div id="voice-pack-progress-wrap" style="display:none; width:100%; height:6px; border-radius:99px; background:rgba(255,255,255,0.12); overflow:hidden; margin-bottom:10px;">
+          <div id="voice-pack-progress-bar" style="width:0%; height:100%; background:linear-gradient(90deg,var(--accent),var(--accent-2)); transition:width 0.2s;"></div>
+        </div>
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <button class="glass-btn primary" style="flex:1; font-size:12px;" onclick="buildOfflineVoicePack()">Build Offline Pack</button>
+          <button class="glass-btn" style="font-size:12px;" onclick="verifyVoicePackNow()">Verify</button>
+        </div>
+        <div class="input-group">
+          <label>Optional HTTPS Voice Pack URL (.zip / .wav / .mp3)</label>
+          <input type="text" id="cfg-voice-pack-url" class="glass-input" placeholder="https://example.com/talim-tts-pack.zip" />
+        </div>
+        <div class="input-group">
+          <label>Optional Expected SHA-256 Checksum</label>
+          <input type="text" id="cfg-voice-pack-sha" class="glass-input" placeholder="64-char hex checksum (optional)" />
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="downloadVoicePackFromUI()">Download URL</button>
+          <button class="glass-btn" style="font-size:12px;" onclick="openInstallTtsDataUI()">Install Voices</button>
+          <button class="glass-btn" style="font-size:12px;" onclick="openTtsSettingsUI()">TTS Settings</button>
+        </div>
+      </div>
+
       <!-- Supabase History & GitHub Sync Card -->
       <div class="glass" style="padding:16px; margin-bottom:14px;">
         <div class="section-head" style="margin-top:0;">
@@ -1408,6 +1480,10 @@
         <div style="display:flex; gap:8px; margin-bottom:8px;">
           <button class="glass-btn primary" style="flex:1; font-size:12.5px;" onclick="syncHistoryToSupabase()">Push History</button>
           <button class="glass-btn" style="flex:1; font-size:12.5px;" onclick="pullHistoryFromSupabase()">Pull History</button>
+        </div>
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="testSupabaseConnectionUI()">Test Connection</button>
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="flushSupabaseQueueUI()" id="sb-flush-btn">Sync Queue (0)</button>
         </div>
         <div class="input-group" style="margin-bottom:0;">
           <label>GitHub Repository (Reference)</label>
@@ -1699,6 +1775,13 @@
       document.documentElement.setAttribute("data-theme", themeId);
       saveLocalState();
       renderThemes();
+      const accentMap = {
+        crimson: "#ff424e", ocean: "#38bdf8", emerald: "#10b981",
+        royal: "#c084fc", gold: "#fbbf24", "light-frost": "#dc2626", "light-pearl": "#059669"
+      };
+      if (window.AndroidBridge && window.AndroidBridge.setOrbThemeAccent) {
+        window.AndroidBridge.setOrbThemeAccent(accentMap[themeId] || "#ff424e");
+      }
     }
 
     function renderThemes() {
@@ -1867,6 +1950,7 @@
       }
       initSupabase();
       showToast("Keys saved & encrypted in Android Keystore!");
+      scheduleAutoRescan("settings_save");
     }
 
     /* =====================================================================
@@ -1899,12 +1983,9 @@
       const called = callAndroidBridge(perm.action);
       if (called) {
         showToast("Opening " + perm.title + "...");
-        setTimeout(refreshNativeStatus, 700);
+        setTimeout(window.refreshNativeStatus, 700);
       } else {
-        state.permState[perm.key] = true;
-        saveLocalState();
-        renderPermissions();
-        showToast("APK mode me ye seedha Android Settings kholega");
+        showToast("Browser mode: OS settings require the Android APK.");
       }
     }
 
@@ -1918,18 +1999,44 @@
       else showToast("Action ready for APK: " + action);
     }
 
+    function isNativeBridgeLive() {
+      try {
+        if (!window.AndroidBridge || typeof window.AndroidBridge.ping !== "function") return false;
+        const res = JSON.parse(window.AndroidBridge.ping());
+        return !!(res && res.ok && res.native);
+      } catch (e) {
+        return false;
+      }
+    }
+
     function renderPermissions() {
-      document.getElementById("bridge-status").textContent = window.AndroidBridge ? "Android Connected" : "APK Bridge Ready";
+      const bridgeLive = isNativeBridgeLive();
+      const bEl = document.getElementById("bridge-status");
+      if (bEl) {
+        bEl.textContent = bridgeLive ? "Android Connected" : (window.AndroidBridge ? "Bridge Error" : "Browser Mode");
+      }
       document.getElementById("permissions-list").innerHTML = ANDROID_PERMISSIONS.map(p => {
-        const ok = !!state.permState[p.key];
+        let ok = !!state.permState[p.key];
+        let badgeTxt = ok ? "Active ✓" : "Allow →";
+        if (p.key === "accessibility" && bridgeLive) {
+          const live = !!state.permState.accessibility_connected;
+          const inSet = !!state.permState.accessibility_enabled;
+          ok = live;
+          badgeTxt = live ? "Live ✓" : (inSet ? "Unbound ↻" : "Allow →");
+        } else if (p.key === "notif_listener" && bridgeLive) {
+          const live = !!state.permState.notif_listener_connected;
+          const inSet = !!state.permState.notif_listener_enabled;
+          ok = live;
+          badgeTxt = live ? "Live ✓" : (inSet ? "Unbound ↻" : "Allow →");
+        }
         return `
           <div class="glass perm-card">
             <div class="perm-info">
-              <h5>${p.title}</h5>
-              <p>${p.desc}</p>
+              <h5>${esc(p.title)}</h5>
+              <p>${esc(p.desc)}</p>
             </div>
             <button class="glass-btn perm-btn ${ok ? "granted" : ""}" onclick='openPermissionSettings(${JSON.stringify(p)})'>
-              ${ok ? "Active ✓" : "Allow →"}
+              ${badgeTxt}
             </button>
           </div>
         `;
@@ -2135,13 +2242,59 @@
       document.getElementById("mic-main-btn").classList.remove("active");
     }
 
+    let nativeMuted = false;
+    let nativePlaybackState = "idle";
+
+    window.onNativePlaybackState = function(st) {
+      if (!st) return;
+      nativeMuted = !!st.muted;
+      nativePlaybackState = st.playbackState || "idle";
+      isSpeakingNow = !!st.speaking;
+      const muteBtn = document.getElementById("voice-mute-btn");
+      const pauseBtn = document.getElementById("voice-pause-btn");
+      if (muteBtn) muteBtn.textContent = nativeMuted ? "🔇 Muted" : "🔊 Unmuted";
+      if (pauseBtn) pauseBtn.textContent = nativePlaybackState === "paused" ? "▶️ Resume" : "⏸️ Pause";
+      if (nativePlaybackState === "fallback_web_tts" && window._lastSpokenForFallback) {
+        const fb = window._lastSpokenForFallback;
+        window._lastSpokenForFallback = "";
+        speakViaWebView(fb);
+      }
+      if (st.ttsState || st.pack) {
+        updateVoicePackUI(st);
+      }
+    };
+
+    function toggleVoiceMute() {
+      nativeMuted = !nativeMuted;
+      if (window.AndroidBridge && window.AndroidBridge.setVoiceMuted) {
+        window.AndroidBridge.setVoiceMuted(nativeMuted);
+      }
+      const muteBtn = document.getElementById("voice-mute-btn");
+      if (muteBtn) muteBtn.textContent = nativeMuted ? "🔇 Muted" : "🔊 Unmuted";
+      showToast(nativeMuted ? "Voice muted" : "Voice unmuted");
+    }
+
+    function toggleVoicePause() {
+      if (window.AndroidBridge && window.AndroidBridge.pauseVoicePlayback && window.AndroidBridge.resumeVoicePlayback) {
+        if (nativePlaybackState === "paused") window.AndroidBridge.resumeVoicePlayback();
+        else window.AndroidBridge.pauseVoicePlayback();
+      } else if (window.speechSynthesis) {
+        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+        else window.speechSynthesis.pause();
+      }
+    }
+
     function speakText(text) {
+      if (nativeMuted) return;
       if (window.AndroidBridge && window.AndroidBridge.speakNative) {
-        isSpeakingNow = true;
+        window._lastSpokenForFallback = String(text || "");
         window.AndroidBridge.speakNative(String(text || ""));
-        setTimeout(() => { isSpeakingNow = false; }, Math.min(8000, Math.max(900, String(text || "").length * 65)));
         return;
       }
+      speakViaWebView(text);
+    }
+
+    function speakViaWebView(text) {
       if (!window.speechSynthesis) return;
       try {
         window.speechSynthesis.cancel();
@@ -2392,9 +2545,7 @@
     }
 
     function renderProfile() {
-      const initial = (state.profile.name || "T")[0].toUpperCase();
-      document.getElementById("dash-avatar").textContent = initial;
-      document.getElementById("prof-avatar").textContent = initial;
+      // Keep bundled brand robot logo inside avatar rings (never replace with a letter monogram)
       document.getElementById("dash-name").textContent = "Hello, " + state.profile.name;
       document.getElementById("dash-location").textContent = state.profile.location + " ▾";
       document.getElementById("prof-title").textContent = state.profile.name;
@@ -2426,162 +2577,161 @@
     /* =====================================================================
        SELF-SCAN DIAGNOSTICS (Detects closed permissions, mic, keys, bridge)
        ===================================================================== */
-    async function diagnoseSystemProblems(options = {}) {
-      const { speak = false, showToastMsg = true, updateUI = true } = options;
-      const problems = [];
+    let _rescanTimer = null;
 
-      // 1. Check Gemini API Key
-      const geminiKey = (TALIM_CONFIG.GEMINI_API_KEY || "").trim();
-      if (!geminiKey) {
-        problems.push({
-          category: "API Key",
-          code: "MISSING_GEMINI_KEY",
-          label: "Gemini API Key missing hai (typing/voice AI reply nahi aayega)",
-          spoken: "Gemini API key missing hai",
-          nav: "screen-profile"
-        });
-      } else if (!geminiKey.startsWith("AIza")) {
-        problems.push({
-          category: "API Key",
-          code: "INVALID_GEMINI_FORMAT",
-          label: "Gemini API Key ka format unusual hai (AIza... check karo)",
-          spoken: "Gemini API key ka format check karo",
-          nav: "screen-profile"
-        });
-      }
-
-      // 2. Check Supabase Config
-      if (!TALIM_CONFIG.SUPABASE_URL || !TALIM_CONFIG.SUPABASE_ANON_KEY) {
-        problems.push({
-          category: "Supabase",
-          code: "MISSING_SUPABASE_KEYS",
-          label: "Supabase URL ya Anon/Publishable Key missing hai",
-          spoken: "Supabase keys missing hain",
-          nav: "screen-profile"
-        });
-      } else if (!supabaseClient) {
-        problems.push({
-          category: "Supabase",
-          code: "SUPABASE_NOT_CONNECTED",
-          label: "Supabase client initialize nahi hua",
-          spoken: "Supabase connect nahi ho paaya",
-          nav: "screen-profile"
-        });
-      }
-
-      // 3. Check Vault Password lock
-      if (!localStorage.getItem(VAULT_PASS_KEY)) {
-        problems.push({
-          category: "Security",
-          code: "VAULT_PASSWORD_UNSET",
-          label: "API Vault password abhi set nahi hua hai",
-          spoken: "Vault password set nahi hai",
-          nav: "screen-profile"
-        });
-      }
-
-      // 4. Check Microphone permission
-      let micGranted = !!state.permState.microphone;
-      if (navigator.permissions && navigator.permissions.query) {
-        try {
-          const p = await navigator.permissions.query({ name: "microphone" });
-          micGranted = p.state === "granted";
-          state.permState.microphone = micGranted;
-        } catch (e) {}
-      }
-      if (!micGranted) {
-        problems.push({
-          category: "Permission",
-          code: "MIC_PERMISSION_OFF",
-          label: "Microphone permission OFF ya verify nahi hui",
-          spoken: "Microphone permission band hai",
-          action: "mic"
-        });
-      }
-
-      // 5. Check TTS / SpeechSynthesis availability
-      if (!window.speechSynthesis) {
-        problems.push({
-          category: "Voice",
-          code: "TTS_UNSUPPORTED",
-          label: "Device TTS (speechSynthesis) available nahi hai",
-          spoken: "Voice output available nahi hai",
-          nav: "screen-permissions"
-        });
-      }
-
-      // 6. Check Android Bridge for screen control & OS permissions
-      const hasBridge = !!(window.AndroidBridge && typeof window.AndroidBridge.executeAction === "function");
-      if (!hasBridge) {
-        problems.push({
-          category: "APK Bridge",
-          code: "BRIDGE_NOT_ATTACHED",
-          label: "AndroidBridge attached nahi hai (browser mode me OS screen control limited hai)",
-          spoken: "Android bridge attach nahi hai",
-          nav: "screen-permissions"
-        });
-      }
-
-      // 7. Check remaining Android permission toggles
-      ANDROID_PERMISSIONS.forEach(perm => {
-        if (perm.key === "microphone") return;
-        if (!state.permState[perm.key]) {
-          problems.push({
-            category: "Permission",
-            code: "PERM_" + perm.key.toUpperCase(),
-            label: perm.title + " ON/verified nahi hai",
-            spoken: perm.title + " permission baaki hai",
-            permKey: perm.key
-          });
-        }
-      });
-
-      saveLocalState();
-      renderPermissions();
-
-      const reportText = problems.length
-        ? "Problem report: " + problems.slice(0, 4).map(p => p.spoken).join(", ") + (problems.length > 4 ? ` aur ${problems.length - 4} cheezein baaki hain.` : ".")
-        : "Sab kuch OK hai: API key, Supabase, mic aur permissions me koi problem nahi mili.";
-
-      if (updateUI) {
-        const resBox = document.getElementById("scan-results");
-        const summary = document.getElementById("scan-summary");
-        if (summary && resBox) {
-          if (!problems.length) {
-            summary.textContent = "All checks passed! Koi API key ya permission problem nahi mili.";
-            resBox.innerHTML = `<div class="memory-item" style="border-color:rgba(34,197,94,0.45);"><span>✅ System healthy</span></div>`;
-          } else {
-            summary.textContent = problems.length + " problems mili — tap Fix to open directly:";
-            resBox.innerHTML = problems.slice(0, 7).map(r => {
-              const tag = `[${r.category}] `;
-              if (r.nav) {
-                return `<div class="memory-item"><span>⚠️ ${tag}${r.label}</span><button class="glass-btn perm-btn" onclick="goScreen('${r.nav}')">Open →</button></div>`;
-              }
-              if (r.action === "mic") {
-                return `<div class="memory-item"><span>⚠️ ${tag}${r.label}</span><button class="glass-btn perm-btn" onclick="openPermissionSettings(ANDROID_PERMISSIONS.find(x=>x.key==='microphone'))">Enable →</button></div>`;
-              }
-              if (r.permKey) {
-                const pObj = ANDROID_PERMISSIONS.find(x => x.key === r.permKey);
-                return `<div class="memory-item"><span>⚠️ ${tag}${r.label}</span><button class="glass-btn perm-btn" onclick='openPermissionSettings(${JSON.stringify(pObj)})'>Turn ON →</button></div>`;
-              }
-              return `<div class="memory-item"><span>⚠️ ${tag}${r.label}</span></div>`;
-            }).join("");
-          }
-        }
-      }
-
-      if (showToastMsg) {
-        showToast(problems.length ? `Scan: ${problems.length} problems found` : "Scan: Sab OK!");
-      }
-      if (speak) {
-        replyVoice(reportText);
-      }
-
-      return { ok: problems.length === 0, problems, reportText };
+    function scheduleAutoRescan(reason) {
+      clearTimeout(_rescanTimer);
+      _rescanTimer = setTimeout(() => {
+        runSelfScan({ verifyNetwork: reason === "settings_save" || reason === "manual", silent: reason !== "manual" });
+      }, 350);
     }
 
-    async function runSelfScan() {
-      return diagnoseSystemProblems({ speak: false, showToastMsg: true, updateUI: true });
+    window.onNativeAutoRescan = function(reason) {
+      scheduleAutoRescan(reason || "resume");
+    };
+
+    window.onNativeDiagnostics = function(report) {
+      renderDiagnosticsReport(report, !!window._diagSpeakNext, !window._diagSilentNext);
+      window._diagSpeakNext = false;
+      window._diagSilentNext = false;
+    };
+
+    function renderCapabilitiesBadges(screen) {
+      const rEl = document.getElementById("cap-read-status");
+      const cEl = document.getElementById("cap-ctrl-status");
+      if (!rEl || !cEl) return;
+      const r = screen?.reading || { ready: false, status: "N/A", reason: "Requires Android APK" };
+      const c = screen?.control || { ready: false, status: "N/A", reason: "Requires Android APK" };
+      rEl.textContent = (r.ready ? "✅ " : "⚠️ ") + r.status;
+      rEl.title = r.reason || "";
+      cEl.textContent = (c.ready ? "✅ " : "⚠️ ") + c.status;
+      cEl.title = c.reason || "";
+    }
+
+    function renderDiagnosticsReport(report, speak = false, showToastMsg = true) {
+      if (!report) return;
+      if (report.permissions) {
+        Object.keys(report.permissions).forEach(k => {
+          if (typeof report.permissions[k] === "boolean") state.permState[k] = report.permissions[k];
+        });
+        saveLocalState();
+        renderPermissions();
+      }
+      if (report.screen) renderCapabilitiesBadges(report.screen);
+      if (report.voice) updateVoicePackUI(report.voice);
+      if (report.supabase) {
+        const badge = document.getElementById("cloud-sync-badge");
+        if (badge) {
+          const pend = report.supabase.pendingCount || 0;
+          badge.textContent = report.supabase.status + (pend > 0 ? ` (${pend} queued)` : "");
+        }
+        const fBtn = document.getElementById("sb-flush-btn");
+        if (fBtn) fBtn.textContent = `Sync Queue (${report.supabase.pendingCount || 0})`;
+      }
+
+      const issues = report.issues || [];
+      const summary = document.getElementById("scan-summary");
+      const resBox = document.getElementById("scan-results");
+      if (summary && resBox) {
+        if (!issues.length) {
+          summary.textContent = report.summaryText || "All live checks passed!";
+          resBox.innerHTML = `<div class="memory-item" style="border-color:rgba(34,197,94,0.45);"><span>✅ System healthy (verified live)</span></div>`;
+        } else {
+          summary.textContent = report.summaryText || `${issues.length} issue(s) found — tap Fix:`;
+          resBox.innerHTML = issues.map(r => {
+            const sevIcon = r.severity === "error" ? "❌" : (r.severity === "warning" ? "⚠️" : "ℹ️");
+            const border = r.severity === "error" ? "rgba(255,77,79,0.5)" : "rgba(255,255,255,0.18)";
+            return `<div class="memory-item" style="border-color:${border};">
+              <span style="flex:1;">${sevIcon} <b>[${esc(r.category)}: ${esc(r.status)}]</b> ${esc(r.label)}</span>
+              <button class="glass-btn perm-btn" onclick="handleDiagnosticFix('${esc(r.fixType || "")}')">${esc(r.fixLabel || "Fix →")}</button>
+            </div>`;
+          }).join("");
+        }
+      }
+      if (showToastMsg) {
+        showToast(issues.length ? `Scan: ${issues.length} live item(s)` : "Scan: All verified OK!");
+      }
+      if (speak && report.spokenReport) replyVoice(report.spokenReport);
+    }
+
+    function focusVaultField(fieldId) {
+      goScreen("screen-profile");
+      renderVaultUI();
+      setTimeout(() => {
+        const hash = localStorage.getItem(VAULT_PASS_KEY);
+        const targetId = !hash ? "vault-new-pass" : (isVaultUnlocked ? fieldId : "vault-unlock-pass");
+        const el = document.getElementById(targetId);
+        if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.focus(); }
+      }, 220);
+    }
+
+    function handleDiagnosticFix(fixType) {
+      switch (fixType) {
+        case "open_gemini_vault": return focusVaultField("cfg-gemini");
+        case "open_supabase_vault": return focusVaultField("cfg-sb-url");
+        case "request_mic": return callAndroidBridge("requestMicPermission") || openPermissionSettings(ANDROID_PERMISSIONS.find(x => x.key === "microphone"));
+        case "open_overlay": return callAndroidBridge("openOverlaySettings") || showToast("APK required for Overlay settings");
+        case "start_orb": return toggleFloatingOrb();
+        case "open_accessibility": return callAndroidBridge("openAccessibilitySettings") || showToast("APK required for Accessibility settings");
+        case "open_notif_settings": return callAndroidBridge("openNotificationSettings") || showToast("APK required for Notification settings");
+        case "open_notif_listener": return callAndroidBridge("openNotificationListenerSettings") || showToast("APK required for Notification Listener");
+        case "open_battery": return callAndroidBridge("openBatterySettings") || showToast("APK required for Battery settings");
+        case "open_alarms": return callAndroidBridge("openAlarmSettings") || showToast("APK required for Alarm settings");
+        case "open_tts_settings": return openTtsSettingsUI();
+        case "install_tts_data": return openInstallTtsDataUI();
+        case "build_voice_pack":
+        case "repair_voice_pack":
+          goScreen("screen-profile");
+          return buildOfflineVoicePack();
+        default:
+          return goScreen("screen-permissions");
+      }
+    }
+
+    async function diagnoseSystemProblems(options = {}) {
+      const { speak = false, showToastMsg = true, verifyNetwork = true } = options;
+      if (isNativeBridgeLive() && window.AndroidBridge.runSelfDiagnosticsAsync) {
+        window._diagSpeakNext = !!speak;
+        window._diagSilentNext = !showToastMsg;
+        window.AndroidBridge.runSelfDiagnosticsAsync(!!verifyNetwork);
+        return { ok: true, pending: true, reportText: "Running live scan..." };
+      }
+
+      // Honest browser-mode format scan (never fakes Android Connected or OK!)
+      const issues = [];
+      const gk = (TALIM_CONFIG.GEMINI_API_KEY || "").trim();
+      if (!gk) {
+        issues.push({ category: "API Key", status: "Missing", severity: "error", label: "Gemini API Key missing.", fixType: "open_gemini_vault", fixLabel: "Fix Key" });
+      } else if (gk.startsWith("Alza")) {
+        issues.push({ category: "API Key", status: "Format Warning", severity: "error", label: "Typo detected: 'Alza...' (lowercase L) instead of 'AIza...' (capital I).", fixType: "open_gemini_vault", fixLabel: "Fix Key" });
+      } else if (!gk.startsWith("AIza") || gk.length < 30) {
+        issues.push({ category: "API Key", status: "Format Warning", severity: "warning", label: "Unusual Gemini key format (expected AIza...).", fixType: "open_gemini_vault", fixLabel: "Fix Key" });
+      }
+      const su = (TALIM_CONFIG.SUPABASE_URL || "").trim();
+      const sk = (TALIM_CONFIG.SUPABASE_ANON_KEY || "").trim();
+      if (!su || !sk) {
+        issues.push({ category: "Supabase", status: "Missing", severity: "warning", label: "Supabase URL or Anon Key missing.", fixType: "open_supabase_vault", fixLabel: "Configure" });
+      } else if (!su.startsWith("https://")) {
+        issues.push({ category: "Supabase", status: "Invalid URL", severity: "error", label: "Supabase URL must start with https://", fixType: "open_supabase_vault", fixLabel: "Fix URL" });
+      }
+      issues.push({ category: "Bridge", status: "Browser Mode", severity: "warning", label: "Native AndroidBridge not attached — install the APK for live Accessibility & TTS Pack checks.", fixType: "", fixLabel: "APK Only" });
+
+      const report = {
+        issues,
+        screen: { reading: { ready: false, status: "APK Only" }, control: { ready: false, status: "APK Only" } },
+        summaryText: `${issues.length} live item(s) need attention:`,
+        spokenReport: issues.length + " problems mili hain."
+      };
+      renderDiagnosticsReport(report, speak, showToastMsg);
+      return report;
+    }
+
+    async function runSelfScan(opts = {}) {
+      return diagnoseSystemProblems({
+        speak: false,
+        showToastMsg: !opts.silent,
+        verifyNetwork: opts.verifyNetwork !== false
+      });
     }
 
     /* =====================================================================
@@ -2803,12 +2953,123 @@
       } catch (e) {}
     }
 
+    function updateVoicePackUI(voiceStatus) {
+      if (!voiceStatus) return;
+      const pack = voiceStatus.pack || voiceStatus;
+      const badge = document.getElementById("voice-pack-badge");
+      const detail = document.getElementById("voice-pack-detail");
+      if (badge) badge.textContent = pack.status || "Missing";
+      if (detail) {
+        const ttsTxt = voiceStatus.ttsState
+          ? `TTS: ${voiceStatus.ttsState} (hi:${voiceStatus.hiVoiceCount ?? 0}, en:${voiceStatus.enVoiceCount ?? 0}) · `
+          : "";
+        detail.textContent = ttsTxt + (pack.detail || "No offline voice pack built/downloaded yet.");
+      }
+    }
+
+    window.onNativeVoicePackEvent = function(ev) {
+      const wrap = document.getElementById("voice-pack-progress-wrap");
+      const bar = document.getElementById("voice-pack-progress-bar");
+      const detail = document.getElementById("voice-pack-detail");
+      if (ev.type === "progress") {
+        if (wrap) wrap.style.display = "block";
+        if (bar) bar.style.width = (ev.progress || 0) + "%";
+        if (detail) detail.textContent = ev.stage || (`Working ${ev.progress || 0}%`);
+      } else if (ev.type === "complete") {
+        if (wrap) wrap.style.display = "none";
+        if (ev.pack) updateVoicePackUI({ pack: ev.pack });
+        showToast(ev.message || (ev.ok ? "Voice pack ready!" : "Voice pack failed"));
+      }
+    };
+
+    function buildOfflineVoicePack() {
+      if (!isNativeBridgeLive() || !window.AndroidBridge.buildOfflineVoicePackAsync) {
+        return showToast("Offline TTS pack builder requires Android APK.");
+      }
+      showToast("Building verified offline voice pack...");
+      window.AndroidBridge.buildOfflineVoicePackAsync();
+    }
+
+    function downloadVoicePackFromUI() {
+      const url = (document.getElementById("cfg-voice-pack-url")?.value || "").trim();
+      const sha = (document.getElementById("cfg-voice-pack-sha")?.value || "").trim();
+      if (!url.startsWith("https://")) return showToast("Enter a valid https:// voice pack URL.");
+      if (!isNativeBridgeLive() || !window.AndroidBridge.downloadVoicePackAsync) {
+        return showToast("Voice pack download requires Android APK.");
+      }
+      window.AndroidBridge.downloadVoicePackAsync(url, sha);
+    }
+
+    function verifyVoicePackNow() {
+      if (!isNativeBridgeLive() || !window.AndroidBridge.verifyVoicePackIntegrityJson) {
+        return showToast("Voice pack integrity check requires Android APK.");
+      }
+      try {
+        const res = JSON.parse(window.AndroidBridge.verifyVoicePackIntegrityJson());
+        updateVoicePackUI({ pack: res });
+        showToast("Pack status: " + (res.status || "Unknown"));
+      } catch (e) {}
+    }
+
+    function openTtsSettingsUI() {
+      if (!callAndroidBridge("openTtsSettings")) showToast("TTS settings require Android APK.");
+    }
+
+    function openInstallTtsDataUI() {
+      if (!callAndroidBridge("openInstallTtsData")) showToast("Voice install requires Android APK.");
+    }
+
+    window.onNativeSupabaseStatus = function(res) {
+      const badge = document.getElementById("cloud-sync-badge");
+      if (badge) {
+        const pend = res.pendingCount || 0;
+        badge.textContent = (res.status || "Local Mode") + (pend > 0 ? ` (${pend} queued)` : "");
+      }
+      showToast("Supabase: " + (res.status || "Check failed") + (res.detail ? " — " + res.detail : ""));
+      scheduleAutoRescan("supabase_test");
+    };
+
+    window.onNativeSupabaseQueue = function(res) {
+      const fBtn = document.getElementById("sb-flush-btn");
+      if (fBtn) fBtn.textContent = `Sync Queue (${res.remaining || 0})`;
+      showToast(res.ok ? `Synced ${res.flushed || 0} queued item(s)` : (res.error || "Queue sync paused"));
+    };
+
+    function testSupabaseConnectionUI() {
+      if (isNativeBridgeLive() && window.AndroidBridge.testSupabaseConnectionAsync) {
+        window.AndroidBridge.testSupabaseConnectionAsync();
+      } else {
+        showToast("Native connection check requires APK (checking format via Scan Now).");
+        runSelfScan({ verifyNetwork: false });
+      }
+    }
+
+    function flushSupabaseQueueUI() {
+      if (isNativeBridgeLive() && window.AndroidBridge.flushSupabaseQueueAsync) {
+        window.AndroidBridge.flushSupabaseQueueAsync();
+      } else {
+        showToast("Offline queue flush requires Android APK.");
+      }
+    }
+
     // Boot
     loadLocalState();
     loadVoicePrefs();
     loadNativeDefaults();
     initSupabase();
     renderAll();
+    if (isNativeBridgeLive()) {
+      try {
+        const vs = JSON.parse(window.AndroidBridge.getVoiceStatusJson());
+        window.onNativePlaybackState(vs);
+        const vpUrlEl = document.getElementById("cfg-voice-pack-url");
+        const defs = JSON.parse(window.AndroidBridge.getStoredConfigDefaultsJson());
+        if (vpUrlEl && defs.voicePackUrl) vpUrlEl.value = defs.voicePackUrl;
+        const fBtn = document.getElementById("sb-flush-btn");
+        if (fBtn) fBtn.textContent = `Sync Queue (${defs.pendingSyncCount || 0})`;
+      } catch (e) {}
+      setTimeout(() => runSelfScan({ verifyNetwork: false, silent: true }), 450);
+    }
   </script>
 </body>
 </html>

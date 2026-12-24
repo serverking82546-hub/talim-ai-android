@@ -44,8 +44,8 @@ public final class BuildConfig {
     public static final boolean DEBUG = true;
     public static final String APPLICATION_ID = "com.talim.ai";
     public static final String BUILD_TYPE = "debug";
-    public static final int VERSION_CODE = 1;
-    public static final String VERSION_NAME = "1.0.0";
+    public static final int VERSION_CODE = 2;
+    public static final String VERSION_NAME = "1.1.0";
     public static final String DEFAULT_SUPABASE_URL = "${SB_URL}";
     public static final String DEFAULT_SUPABASE_ANON_KEY = "${SB_KEY}";
     public static final String DEFAULT_GEMINI_API_KEY = "${GM_KEY}";
@@ -68,8 +68,8 @@ echo "[2/6] Linking resources, manifest, and assets..."
   --auto-add-overlay \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
-  --version-code 1 \
-  --version-name 1.0.0
+  --version-code 2 \
+  --version-name 1.1.0
 
 echo "[3/6] Compiling Java sources (JDK release 11)..."
 mapfile -t JAVA_FILES < <(find "$PROJECT_DIR/app/src/main/java" "$OUT/gen" -name "*.java" | sort)

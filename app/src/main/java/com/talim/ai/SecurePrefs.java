@@ -16,7 +16,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * Stores API keys, Supabase session metadata, and assistant preferences
+ * Stores API keys, Supabase session/offline queue, voice pack config, and assistant preferences
  * encrypted at rest using Android Keystore AES-256-GCM.
  */
 public class SecurePrefs {
@@ -33,11 +33,17 @@ public class SecurePrefs {
     public static final String K_SUPABASE_ANON_KEY = "supabase_anon_key";
     public static final String K_SUPABASE_ACCESS_TOKEN = "supabase_access_token";
     public static final String K_SUPABASE_USER_ID = "supabase_user_id";
+    public static final String K_SUPABASE_PENDING_QUEUE = "supabase_pending_queue";
+    public static final String K_SUPABASE_LAST_SYNC_MS = "supabase_last_sync_ms";
+    public static final String K_SUPABASE_LAST_ERROR = "supabase_last_error";
     public static final String K_USER_NAME = "user_name";
     public static final String K_USER_MEMORIES = "user_memories";
     public static final String K_VOICE_GENDER = "voice_gender";
+    public static final String K_VOICE_MUTED = "voice_muted";
+    public static final String K_VOICE_PACK_URL = "voice_pack_url";
     public static final String K_USE_VISION_SCREEN = "use_vision_screen";
     public static final String K_GITHUB_REPO = "github_repo";
+    public static final String K_ORB_ACCENT = "orb_accent_hex";
 
     public static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
@@ -58,7 +64,6 @@ public class SecurePrefs {
             prefs.edit().putString(key, "ENC1:" + encrypted).apply();
         } catch (Exception e) {
             Log.w(TAG, "Keystore encryption fallback for " + key + ": " + e.getMessage());
-            // Still private MODE_PRIVATE app storage if device keystore is unavailable
             prefs.edit().putString(key, "RAW:" + trimmed).apply();
         }
     }
@@ -87,6 +92,14 @@ public class SecurePrefs {
         return prefs.getString(key, fallback);
     }
 
+    public void putLong(String key, long value) {
+        prefs.edit().putLong(key, value).apply();
+    }
+
+    public long getLong(String key, long fallback) {
+        return prefs.getLong(key, fallback);
+    }
+
     public void putBoolean(String key, boolean value) {
         prefs.edit().putBoolean(key, value).apply();
     }
@@ -96,7 +109,7 @@ public class SecurePrefs {
     }
 
     public String getGeminiApiKey() {
-        return getSecret(K_GEMINI_KEY, BuildConfigSafe.DEFAULT_GEMINI_API_KEY);
+        return getSecret(K_GEMINI_KEY, BuildConfigSafe.DEFAULT_GEMINI_API_KEY).trim();
     }
 
     public String getGeminiModel() {
@@ -105,11 +118,11 @@ public class SecurePrefs {
     }
 
     public String getSupabaseUrl() {
-        return getSecret(K_SUPABASE_URL, BuildConfigSafe.DEFAULT_SUPABASE_URL);
+        return getSecret(K_SUPABASE_URL, BuildConfigSafe.DEFAULT_SUPABASE_URL).trim();
     }
 
     public String getSupabaseAnonKey() {
-        return getSecret(K_SUPABASE_ANON_KEY, BuildConfigSafe.DEFAULT_SUPABASE_ANON_KEY);
+        return getSecret(K_SUPABASE_ANON_KEY, BuildConfigSafe.DEFAULT_SUPABASE_ANON_KEY).trim();
     }
 
     private SecretKey getOrCreateKey() throws Exception {
