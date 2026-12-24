@@ -3,11 +3,15 @@ name: Build Talim AI Android APK
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
   release:
     types: [ published ]
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -24,13 +28,16 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK Platform 35 & Build Tools 35.0.0
+      - name: Ensure Android SDK Platform 35 & Build Tools 35.0.0
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n1)"
+          if [ ! -f "$SDK/platforms/android-35/android.jar" ] || [ ! -x "$SDK/build-tools/35.0.0/aapt2" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null || true
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          ls -la "$SDK/platforms/android-35/android.jar" "$SDK/build-tools/35.0.0/aapt2"
 
       - name: Write optional Supabase defaults into local.properties
         env:
@@ -68,3 +75,16 @@ jobs:
           name: talim-ai-apk
           path: dist/talim-ai.apk
           retention-days: 30
+
+      - name: Publish GitHub Release with APK (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/talim-ai.apk --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/talim-ai.apk \
+              --title "Talim AI $GITHUB_REF_NAME — Full Screen Control & Gemini Streaming APK" \
+              --notes "Download **talim-ai.apk** below and install on Android 8.0+ (API 26+). See README.md for Supabase setup and Android 13/14+ Restricted Settings instructions."
+          fi
