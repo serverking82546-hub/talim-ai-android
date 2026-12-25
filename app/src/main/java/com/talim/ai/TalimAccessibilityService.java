@@ -497,6 +497,9 @@ public class TalimAccessibilityService extends AccessibilityService {
         String rawText = node.getText() != null ? node.getText().toString().trim() : "";
         String text = isPass && !rawText.isEmpty() ? "••••••••" : truncate(rawText, MAX_TEXT_LEN);
         String desc = node.getContentDescription() != null ? truncate(node.getContentDescription().toString().trim(), MAX_TEXT_LEN) : "";
+        if (desc.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.getHintText() != null) {
+            desc = truncate(node.getHintText().toString().trim(), MAX_TEXT_LEN);
+        }
         String vid = node.getViewIdResourceName() != null ? node.getViewIdResourceName() : "";
         String cls = node.getClassName() != null ? node.getClassName().toString() : "";
         String pkg = node.getPackageName() != null ? node.getPackageName().toString() : "";
@@ -670,13 +673,46 @@ public class TalimAccessibilityService extends AccessibilityService {
             }
         }
 
-        // Fallback to snapshot element (includes contentDescription + gesture coordinate tap)
+        // Semantic fallback for phrases like "search box", "search bar", "input box", "message box"
+        String semanticKey = null;
+        if (qLow.contains("search")) semanticKey = "search";
+        else if (qLow.contains("message") || qLow.contains("chat box") || qLow.contains("type message")) semanticKey = "message";
+        else if (qLow.contains("input") || qLow.contains("text box") || qLow.contains("type box")) semanticKey = "input";
+        if (semanticKey != null) {
+            for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
+                AccessibilityNodeInfo sem = findSemanticControlNode(root, semanticKey);
+                if (sem != null && !sem.isPassword() && tryPerformActionUpwards(sem, actionId, isClick)) {
+                    Log.i(TAG, actionLabel + " succeeded via semantic match for '" + semanticKey + "'");
+                    return new ActionResult(true, actionLabel, "Tapped " + semanticKey + " box", false);
+                }
+            }
+        }
+
+        // Fallback to snapshot element (includes contentDescription + hintText + gesture coordinate tap)
         ScreenElement target = findElementByQueryFromList(snap.elements, qLow);
         if (target == null) {
             Log.w(TAG, "Element not found on live screen: '" + q + "' (pkg=" + snap.packageName + ", nodes=" + snap.elements.size() + ")");
             return new ActionResult(false, "none", "Element '" + q + "' not found on screen (" + snap.packageName + ")", false);
         }
         return isClick ? clickNodeByIndexDetailed(target.index) : longClickNodeByIndexDetailed(target.index);
+    }
+
+    private AccessibilityNodeInfo findSemanticControlNode(AccessibilityNodeInfo node, String key) {
+        if (node == null || !node.isVisibleToUser() || node.isPassword()) return null;
+        String t = node.getText() != null ? node.getText().toString().toLowerCase(Locale.ROOT) : "";
+        String d = node.getContentDescription() != null ? node.getContentDescription().toString().toLowerCase(Locale.ROOT) : "";
+        String h = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.getHintText() != null)
+                ? node.getHintText().toString().toLowerCase(Locale.ROOT) : "";
+        String vid = node.getViewIdResourceName() != null ? node.getViewIdResourceName().toLowerCase(Locale.ROOT) : "";
+        boolean hit = ("input".equals(key) && node.isEditable())
+                || t.contains(key) || d.contains(key) || h.contains(key) || vid.contains(key)
+                || ("message".equals(key) && (vid.contains("compose") || vid.contains("entry") || d.contains("type a message")));
+        if (hit && (node.isEditable() || node.isClickable() || node.isFocusable())) return node;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo found = findSemanticControlNode(node.getChild(i), key);
+            if (found != null) return found;
+        }
+        return null;
     }
 
     private ScreenElement findElementByQuery(String query) {

@@ -442,7 +442,7 @@ public class FloatingOrbService extends Service {
             return;
         }
 
-        if (q.contains("screen") && (q.contains("padh") || q.contains("read") || q.contains("kya hai") || q.contains("explain"))) {
+        if (q.matches(".*(screen.*(padh|read|kya\\s+hai|kya\\s+likha|explain|batao|sunao)|kya\\s+likha\\s+hai|read\\s+(this|screen)|स्क्रीन.*(पढ़|क्या\\s+लिखा|बताओ|सुनाओ)).*")) {
             readCurrentScreen(); return;
         }
         if (q.contains("notification") && (q.contains("padh") || q.contains("read") || q.contains("batao"))) {

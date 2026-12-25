@@ -174,6 +174,15 @@ public class MainActivity extends Activity {
 
     public void launchGalleryPicker() {
         runOnUiThread(() -> {
+            // Android 13+ privacy-preserving Photo Picker (zero storage permission needed!)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                try {
+                    Intent pick = new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES);
+                    pick.setType("image/*");
+                    startActivityForResult(pick, REQ_PICK_AVATAR);
+                    return;
+                } catch (Throwable ignored) {}
+            }
             try {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -471,16 +480,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshSessionAndQueueAsync() {
-        if (!drive.isSignedIn()) return;
-        new Thread(() -> {
-            drive.refreshAccessTokenIfNeeded();
-            String statusJson = drive.getStatusJson().toString();
-            runOnUiThread(() -> {
-                if (webView != null) {
-                    webView.evaluateJavascript("if (window.onNativeDriveStatus) window.onNativeDriveStatus(" + statusJson + ");", null);
-                }
-            });
-        }, "TalimBootDrive").start();
+        // v1.5.0: strictly local-first offline-isolated startup — zero background login/network calls on launch
     }
 
     @Override

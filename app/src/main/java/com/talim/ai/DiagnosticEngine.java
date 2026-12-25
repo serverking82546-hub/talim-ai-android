@@ -134,21 +134,14 @@ public class DiagnosticEngine {
                         "warning", "open_disclosure", "Review & Accept");
             }
 
-            // 3. Local-First & Google Drive appDataFolder Backup (never shows Supabase warnings!)
-            JSONObject backupStatus = (verifyNetwork && drive.isSignedIn())
-                    ? drive.testDriveConnection()
-                    : drive.getStatusJson();
-            report.put("backup", backupStatus);
-            String bState = backupStatus.optString("status", "Local Only");
-            if ("Sync Error".equals(bState)) {
-                addIssue(issues, "Backup", "DRIVE_SYNC_ERROR", "Sync Error",
-                        backupStatus.optString("lastError", "Google Drive backup sync error — retry or reconnect."),
-                        "warning", "open_backup_settings", "Fix Sync");
-            } else if ("Offline".equals(bState)) {
-                addIssue(issues, "Backup", "DRIVE_OFFLINE", "Offline",
-                        "Offline — all chats & memories saved locally; will sync when online.",
-                        "info", "open_backup_settings", "Backup");
-            }
+            // 3. Strictly Local-First Private Storage (zero login wall, zero Drive/Supabase errors!)
+            boolean hasSnap = drive != null && drive.getStatusJson().optBoolean("hasLocalSnapshot", false);
+            JSONObject storage = new JSONObject()
+                    .put("status", "Local Only (Private)")
+                    .put("localOnly", true)
+                    .put("hasLocalSnapshot", hasSnap);
+            report.put("backup", storage);
+            report.put("storage", storage);
 
             // 4. Permissions & Live Services
             JSONObject perms = device.getPermissionStatusJson();

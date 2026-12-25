@@ -49,8 +49,9 @@ public class SecurePrefs {
     public static final String K_DRIVE_LAST_STATUS = "drive_last_status"; // Drive Connected | Local Only | Offline | Sync Error
     public static final String K_DRIVE_DIRTY = "drive_backup_dirty";
 
-    // User, voice, consent & UI preferences
+    // User, voice, consent & UI preferences (100% local-only)
     public static final String K_USER_NAME = "user_name";
+    public static final String K_USER_NICKNAME = "user_nickname";
     public static final String K_USER_MEMORIES = "user_memories";
     public static final String K_VOICE_GENDER = "voice_gender";
     public static final String K_VOICE_MUTED = "voice_muted";
@@ -61,6 +62,7 @@ public class SecurePrefs {
     public static final String K_WAKE_MODE_ENABLED = "wake_mode_enabled";
     public static final String K_TERMS_ACCEPTED = "terms_accepted";
     public static final String K_TERMS_ACCEPTED_AT_MS = "terms_accepted_at_ms";
+    public static final String K_ONBOARDING_COMPLETE = "onboarding_complete_v150";
     public static final String K_ONBOARD_GOOGLE_DONE = "onboard_google_done";
     public static final String K_CAMERA_PERM_REQUESTED = "camera_perm_requested";
     public static final String K_USE_VISION_SCREEN = "use_vision_screen";

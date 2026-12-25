@@ -72,14 +72,19 @@ public class ScreenAgentController {
                 return out.put("handled", false).put("needsAgent", true).put("goal", text);
             }
 
+            // 1.5. Hands-free Screen Read ("screen par kya likha hai padh kar sunao", "is screen pe kya hai")
+            if (q.matches(".*(screen.*(padh|read|kya\\s+hai|kya\\s+likha|explain|batao|sunao)|kya\\s+likha\\s+hai|read\\s+(this|screen)|what('?s|\\s+is)\\s+on\\s+(the\\s+|my\\s+)?screen|स्क्रीन.*(पढ़|क्या\\s+लिखा|बताओ|सुनाओ)).*")) {
+                return out.put("handled", false).put("needsReadScreen", true).put("goal", text);
+            }
+
             // 2. Global Navigation Actions (require live AccessibilityService)
             String globalCmd = null;
             String globalLabel = "";
-            if (q.matches("^(go\\s+)?back$|^(peeche|piche|wapas)(\\s+(jao|karo|chalo))?$|^वापस(\\s*जाओ)?$|^पीछे(\\s*जाओ)?$")) {
+            if (q.matches("^(go\\s+)?back(\\s+(jao|karo|chalo|button))?$|^(peeche|piche|wapas)(\\s+(jao|karo|chalo))?$|^वापस(\\s*जाओ)?$|^पीछे(\\s*जाओ)?$")) {
                 globalCmd = "back"; globalLabel = "Back";
-            } else if (q.matches("^(go\\s+)?home(\\s+screen)?$|^होम(\\s*स्क्रीन)?$")) {
+            } else if (q.matches("^(go\\s+)?home(\\s+(jao|karo|chalo|screen))?$|^होम(\\s*स्क्रीन|\\s*जाओ)?$")) {
                 globalCmd = "home"; globalLabel = "Home";
-            } else if (q.matches("^(open\\s+)?(recents?|recent\\s+apps?)$|^रीसेंट$")) {
+            } else if (q.matches("^(open\\s+)?(recents?|recent\\s+apps?)(\\s+(kholo|dikhao))?$|^रीसेंट$")) {
                 globalCmd = "recents"; globalLabel = "Recents";
             } else if (q.matches("^(open|show|pull)\\s+notifications?$|^notification\\s+(shade|panel|kholo)$")) {
                 globalCmd = "notifications"; globalLabel = "Notifications";

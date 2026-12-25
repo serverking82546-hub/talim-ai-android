@@ -71,8 +71,40 @@ public class AndroidBridge {
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.4.2").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.5.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String saveLocalOnboardingProfile(String name, String nickname) {
+        try {
+            String n = name == null ? "" : name.trim();
+            String nick = nickname == null ? "" : nickname.trim();
+            if (!n.isEmpty()) prefs.putString(SecurePrefs.K_USER_NAME, n);
+            prefs.putString(SecurePrefs.K_USER_NICKNAME, nick);
+            return new JSONObject().put("ok", true).put("name", prefs.getString(SecurePrefs.K_USER_NAME, "Taleem"))
+                    .put("nickname", nick).toString();
+        } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String completeOnboarding() {
+        prefs.putBoolean(SecurePrefs.K_ONBOARDING_COMPLETE, true);
+        prefs.putBoolean(SecurePrefs.K_ONBOARD_GOOGLE_DONE, true);
+        emitJs("onNativeAutoRescan", "\"onboarding_complete\"");
+        return "{\"ok\":true,\"onboardingComplete\":true}";
+    }
+
+    @JavascriptInterface public boolean isOnboardingComplete() {
+        return prefs.getBoolean(SecurePrefs.K_ONBOARDING_COMPLETE, false);
+    }
+
+    @JavascriptInterface public String resetOnboarding() {
+        prefs.putBoolean(SecurePrefs.K_ONBOARDING_COMPLETE, false);
+        return "{\"ok\":true,\"onboardingComplete\":false}";
+    }
+
+    @JavascriptInterface public String clearLocalBackupSnapshot() {
+        boolean ok = drive != null && drive.clearLocalSnapshot();
+        return ok ? "{\"ok\":true}" : errJson("Could not clear local snapshot.");
     }
 
     @JavascriptInterface public String saveGeminiApiKey(String rawKey, String model) {
@@ -319,6 +351,9 @@ public class AndroidBridge {
                     .put("hasGeminiKey", !prefs.getGeminiApiKey().isEmpty())
                     .put("geminiModel", prefs.getGeminiModel())
                     .put("termsAccepted", prefs.getBoolean(SecurePrefs.K_TERMS_ACCEPTED, false))
+                    .put("onboardingComplete", prefs.getBoolean(SecurePrefs.K_ONBOARDING_COMPLETE, false))
+                    .put("userName", prefs.getString(SecurePrefs.K_USER_NAME, ""))
+                    .put("userNickname", prefs.getString(SecurePrefs.K_USER_NICKNAME, ""))
                     .put("googleOnboardDone", prefs.getBoolean(SecurePrefs.K_ONBOARD_GOOGLE_DONE, false))
                     .put("useVisionScreen", prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true))
                     .put("webGroundingMode", prefs.getString(SecurePrefs.K_WEB_GROUNDING_MODE, "auto"))

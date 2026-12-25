@@ -166,6 +166,17 @@ public class DriveBackupManager {
         }
     }
 
+    public synchronized boolean clearLocalSnapshot() {
+        boolean ok = true;
+        try {
+            if (localBackupFile.exists()) ok = localBackupFile.delete();
+            File logFile = new File(localBackupFile.getParentFile(), "orb_pending_logs.json");
+            if (logFile.exists()) logFile.delete();
+            prefs.putBoolean(SecurePrefs.K_DRIVE_DIRTY, false);
+        } catch (Throwable ignored) { ok = false; }
+        return ok;
+    }
+
     // =========================================================================
     // GOOGLE OAUTH 2.0 + PKCE (NARROW drive.appdata SCOPE)
     // =========================================================================

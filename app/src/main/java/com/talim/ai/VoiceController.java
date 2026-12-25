@@ -311,17 +311,31 @@ public class VoiceController {
         mainHandler.postDelayed(restartWakeRunnable, delayMs);
     }
 
+    private int wakeBackoffStep = 0;
+    private boolean recognizerBusy = false;
+
+    private long nextWakeDelayMs(boolean fatalError) {
+        if (fatalError) {
+            wakeBackoffStep = Math.min(wakeBackoffStep + 1, 4);
+        } else {
+            wakeBackoffStep = Math.min(wakeBackoffStep + 1, 3);
+        }
+        long[] delays = { 1200L, 2000L, 3000L, 4200L, 5500L };
+        return delays[Math.min(wakeBackoffStep, delays.length - 1)];
+    }
+
     private void startWakeLoopTick() {
-        if (!wakeModeEnabled || speaking || duckingForSpeech) return;
+        if (!wakeModeEnabled || speaking || duckingForSpeech || recognizerBusy) return;
         startListeningInternal(new ListenCallback() {
             @Override public void onReady() {}
             @Override public void onPartial(String text) {}
             @Override public void onError(String message) {
                 if (wakeModeEnabled && !speaking && !duckingForSpeech) {
-                    scheduleWakeRestart(950);
+                    scheduleWakeRestart(nextWakeDelayMs(message != null && message.contains("error")));
                 }
             }
             @Override public void onResult(String text) {
+                wakeBackoffStep = 0;
                 if (speaking || duckingForSpeech) return; // Echo guard
                 if (isDismissCommand(text)) {
                     sessionState = SESSION_STANDBY;
@@ -337,16 +351,19 @@ public class VoiceController {
                         emitWakeState();
                         if (!wp.inlineCommand.isEmpty()) {
                             if (sessionListener != null) sessionListener.onCommandReady(wp.inlineCommand, true);
+                            scheduleWakeRestart(2200L);
                         } else {
                             speak("Haan boliye, main Talim AI sun raha hoon.");
                         }
                     } else {
-                        scheduleWakeRestart(450);
+                        scheduleWakeRestart(1200L);
                     }
                 } else {
                     WakeParseResult wp = parseWakeWord(text);
                     String cmd = (wp.matched && !wp.inlineCommand.isEmpty()) ? wp.inlineCommand : text;
                     if (sessionListener != null) sessionListener.onCommandReady(cmd, false);
+                    // Safety net: keep ACTIVE_SESSION alive even if a command produces no TTS (canceled if TTS starts)
+                    scheduleWakeRestart(2200L);
                 }
             }
         }, false);
@@ -507,7 +524,7 @@ public class VoiceController {
         }
         emitPlaybackState();
         broadcastBus("external_playing", false);
-        if (wakeModeEnabled) scheduleWakeRestart(600);
+        if (wakeModeEnabled) scheduleWakeRestart(850L);
     }
 
     private void applyPreferredVoice(String gender) {
@@ -887,12 +904,20 @@ public class VoiceController {
 
     private void startListeningInternal(ListenCallback callback, boolean userInitiated) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            recognizerBusy = false;
             if (callback != null) callback.onError("Speech recognition available nahi hai.");
             return;
         }
-        stopListeningInternal();
         try {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(context);
+            if (userInitiated) {
+                stopListeningInternal();
+            } else if (recognizer != null) {
+                try { recognizer.cancel(); } catch (Throwable ignored) {}
+            }
+            if (recognizer == null) {
+                recognizer = SpeechRecognizer.createSpeechRecognizer(context);
+            }
+            recognizerBusy = true;
             recognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle params) { if (callback != null) callback.onReady(); }
                 @Override public void onBeginningOfSpeech() {}
@@ -900,10 +925,25 @@ public class VoiceController {
                 @Override public void onBufferReceived(byte[] buffer) {}
                 @Override public void onEndOfSpeech() {}
                 @Override public void onError(int error) {
+                    recognizerBusy = false;
+                    // Recreate recognizer only on fatal engine/busy errors to prevent chime loops
+                    if (error == SpeechRecognizer.ERROR_CLIENT
+                            || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                            || error == SpeechRecognizer.ERROR_SERVER) {
+                        destroyRecognizerInternal();
+                    }
                     if (callback != null) callback.onError(mapError(error));
-                    if (!userInitiated && wakeModeEnabled && !speaking && !duckingForSpeech) scheduleWakeRestart(950);
+                    if (!userInitiated && wakeModeEnabled && !speaking && !duckingForSpeech) {
+                        boolean fatal = (error == SpeechRecognizer.ERROR_CLIENT
+                                || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                                || error == SpeechRecognizer.ERROR_SERVER
+                                || error == SpeechRecognizer.ERROR_AUDIO
+                                || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS);
+                        scheduleWakeRestart(nextWakeDelayMs(fatal));
+                    }
                 }
                 @Override public void onResults(Bundle results) {
+                    recognizerBusy = false;
                     ArrayList<String> list = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     String best = (list != null && !list.isEmpty()) ? list.get(0) : "";
                     if (!best.trim().isEmpty()) {
@@ -925,8 +965,13 @@ public class VoiceController {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN");
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L);
             recognizer.startListening(intent);
         } catch (Throwable t) {
+            recognizerBusy = false;
+            destroyRecognizerInternal();
             if (callback != null) callback.onError("Mic start failed: " + t.getMessage());
         }
     }
@@ -934,6 +979,11 @@ public class VoiceController {
     public void stopListening() { mainHandler.post(this::stopListeningInternal); }
 
     private void stopListeningInternal() {
+        recognizerBusy = false;
+        destroyRecognizerInternal();
+    }
+
+    private void destroyRecognizerInternal() {
         if (recognizer != null) {
             try { recognizer.stopListening(); recognizer.cancel(); recognizer.destroy(); } catch (Throwable ignored) {}
             recognizer = null;

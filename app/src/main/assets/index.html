@@ -1032,7 +1032,7 @@
         <span class="badge-pill">Required Once</span>
       </div>
       <p style="font-size:12px; color:var(--text-secondary); line-height:1.45; margin-bottom:12px;">
-        Talim AI is <b>local-first</b> and uses your own <b>Google / Gemini API Key</b> (encrypted in Android Keystore). Optional Google Sign-In backs up history &amp; memories only to your private Drive <code>appDataFolder</code>. Before activating permissions, review why each may be requested:
+        Talim AI is <b>100% local-first &amp; private</b> — no account or login needed. Your name, photo, history, memories, and encrypted <b>Gemini API Key</b> stay solely on this phone. Review each permission below before continuing:
       </p>
       <div style="display:flex; flex-direction:column; gap:7px; font-size:12px; line-height:1.38; margin-bottom:14px;">
         <div class="memory-item" style="margin:0;"><span>🎙️ <b>Microphone</b> — Voice commands, “Talim” wake-word &amp; Hinglish replies.</span></div>
@@ -1073,107 +1073,106 @@
   <div class="app-shell">
 
     <!-- ================================================================
-         SCREEN 1: LOGIN & ONBOARDING
+         SCREEN 1: STEP 1 — LOCAL PROFILE SETUP (NO LOGIN WALL!)
          ================================================================ -->
     <section id="screen-login" class="screen active">
       <div>
-        <div class="login-top-badge">Meet Talim</div>
-        <h1 class="login-title">Your AI Assistant</h1>
+        <div class="login-top-badge">Step 1 of 4 · Local Only</div>
+        <h1 class="login-title">Meet Talim AI</h1>
       </div>
 
-      <div class="robot-hero-wrap">
-        <!-- Cute 3D-style Glass Robot SVG matching screenshot -->
-        <svg width="168" height="168" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <radialGradient id="bodyGrad" cx="35%" cy="25%" r="75%">
-              <stop offset="0%" stop-color="#FFFFFF"/>
-              <stop offset="65%" stop-color="#E2E8F0"/>
-              <stop offset="100%" stop-color="#94A3B8"/>
-            </radialGradient>
-            <linearGradient id="visorGrad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#1E1B2E"/>
-              <stop offset="100%" stop-color="#0A0A0F"/>
-            </linearGradient>
-            <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stop-color="#FF6B6B"/>
-              <stop offset="55%" stop-color="#EF4444"/>
-              <stop offset="100%" stop-color="#7F1D1D"/>
-            </radialGradient>
-          </defs>
-          <!-- Antenna/Ear tops -->
-          <rect x="46" y="48" width="12" height="28" rx="6" fill="#CBD5E1"/>
-          <rect x="142" y="48" width="12" height="28" rx="6" fill="#CBD5E1"/>
-          <rect x="82" y="24" width="36" height="12" rx="6" fill="#EF4444"/>
-          <!-- Head -->
-          <rect x="52" y="34" width="96" height="68" rx="34" fill="url(#bodyGrad)"/>
-          <!-- Visor -->
-          <rect x="66" y="50" width="68" height="36" rx="18" fill="url(#visorGrad)"/>
-          <!-- Glowing Eyes -->
-          <rect x="78" y="63" width="14" height="7" rx="3.5" fill="#FF4D4F"/>
-          <rect x="108" y="63" width="14" height="7" rx="3.5" fill="#FF4D4F"/>
-          <!-- Body -->
-          <path d="M58 112C58 106 142 106 142 112C146 146 132 178 100 178C68 178 54 146 58 112Z" fill="url(#bodyGrad)"/>
-          <!-- Arms -->
-          <ellipse cx="44" cy="130" rx="12" ry="24" transform="rotate(18 44 130)" fill="url(#bodyGrad)"/>
-          <ellipse cx="156" cy="130" rx="12" ry="24" transform="rotate(-18 156 130)" fill="url(#bodyGrad)"/>
-          <!-- Chest Core -->
-          <circle cx="100" cy="138" r="14" fill="#1E293B"/>
-          <circle cx="100" cy="138" r="9" fill="url(#coreGlow)"/>
-        </svg>
-      </div>
-
-      <div>
-        <h2 class="login-headline">Smarter Days Begin with<br/>your Personal AI</h2>
-        <p class="login-sub">Local-first memory, private Google Drive backup, Indian voice packs, camera vision &amp; real screen control.</p>
-
-        <div class="glass auth-card">
-          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
-            <span style="font-size:13px; font-weight:700;">Step 1 of 3 · Private Backup</span>
-            <span class="badge-pill">drive.appdata</span>
+      <div class="glass" style="padding:20px; border-radius:24px; margin:16px 0;">
+        <div style="display:flex; align-items:center; gap:14px; margin-bottom:14px;">
+          <div class="avatar" id="onboard-avatar" onclick="pickGalleryPhotoUI()" style="width:68px; height:68px; flex-shrink:0; background:rgba(15,10,18,0.85); cursor:pointer; border:2px solid var(--accent);" title="Tap to pick profile photo">
+            <svg viewBox="0 0 160 160" width="100%" height="100%" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Talim AI logo" style="display:block; padding:4px;">
+              <rect x="56" y="16" width="48" height="12" rx="6" fill="var(--accent, #ff424e)"/>
+              <rect x="19" y="44" width="12" height="28" rx="5" fill="#CBD5E1"/>
+              <rect x="129" y="44" width="12" height="28" rx="5" fill="#CBD5E1"/>
+              <rect x="32" y="30" width="96" height="60" rx="28" fill="#F8FAFC"/>
+              <rect x="43" y="44" width="74" height="32" rx="16" fill="#111827"/>
+              <rect x="59" y="56" width="14" height="8" rx="4" fill="var(--accent, #ff4d4f)"/>
+              <rect x="91" y="56" width="14" height="8" rx="4" fill="var(--accent, #ff4d4f)"/>
+              <path d="M45 98h70c5 26-7 48-35 48s-40-22-35-48z" fill="#E2E8F0"/>
+              <ellipse cx="29" cy="120" rx="9" ry="19" fill="#F1F5F9"/>
+              <ellipse cx="131" cy="120" rx="9" ry="19" fill="#F1F5F9"/>
+              <circle cx="80" cy="121" r="13" fill="#1E293B"/>
+              <circle cx="80" cy="121" r="8" fill="var(--accent, #ff424e)"/>
+              <circle cx="77" cy="118.5" r="2.5" fill="#FFFFFF" opacity="0.85"/>
+            </svg>
           </div>
-          <p style="font-size:11.5px; color:var(--text-secondary); line-height:1.45; margin-bottom:12px;">
-            Sign in with Google to automatically back up and restore your chats, memories &amp; settings in a <b>hidden private app folder</b> (cannot see your personal Drive files).
-          </p>
-          <button class="glass-btn" style="width:100%; background:rgba(255,255,255,0.94); color:#111827; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="handleGoogleSignIn(true)" id="google-signin-btn">
-            <span>🔵</span><span>Continue with Google</span>
-          </button>
-          <button class="glass-btn" style="width:100%; margin-top:9px;" onclick="skipGoogleOnboarding()">Continue Offline / Local Only →</button>
-          <div id="login-drive-note" style="font-size:10.5px; color:var(--text-secondary); margin-top:9px; text-align:center; line-height:1.35;">
-            Works 100% offline with local storage &amp; manual .json Export/Import.
+          <div style="flex:1;">
+            <div style="font-size:13.5px; font-weight:700; margin-bottom:4px;">Profile Photo (DP)</div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="glass-btn" style="font-size:11.5px; padding:6px 11px;" onclick="pickGalleryPhotoUI()">🖼️ Choose Photo</button>
+              <button class="glass-btn" style="font-size:11.5px; padding:6px 10px;" onclick="removeGalleryPhotoUI()">Reset</button>
+            </div>
+            <div style="font-size:10.5px; color:var(--text-secondary); margin-top:4px;">Saved privately on this phone only.</div>
           </div>
+        </div>
+
+        <div class="input-group">
+          <label>Your Name</label>
+          <input type="text" id="onboard-name" class="glass-input" placeholder="e.g. Taleem" />
+        </div>
+        <div class="input-group">
+          <label>Nickname (Optional)</label>
+          <input type="text" id="onboard-nickname" class="glass-input" placeholder="e.g. Boss, Bhai, Friend" />
+        </div>
+        <button class="glass-btn primary" style="width:100%; margin-top:4px;" onclick="completeProfileOnboardingStep()">Next: Terms &amp; Permissions →</button>
+        <div style="font-size:10.5px; color:var(--text-secondary); margin-top:9px; text-align:center; line-height:1.35;">
+          Zero login wall · No Google account or cloud server required.
         </div>
       </div>
     </section>
 
     <!-- ================================================================
-         SCREEN 1B: STEP 3 — GEMINI API KEY SETUP (ONLY CREDENTIAL)
+         SCREEN 1B: STEP 3 — GEMINI API KEY SETUP (SHOW/HIDE + LOCAL VAULT)
          ================================================================ -->
     <section id="screen-api-setup" class="screen">
       <div>
-        <div class="login-top-badge">Step 3 of 3</div>
+        <div class="login-top-badge">Step 3 of 4</div>
         <h1 class="login-title">Connect Gemini</h1>
       </div>
 
       <div class="glass" style="padding:20px; border-radius:24px; margin:20px 0;">
         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
-          <span style="font-size:14px; font-weight:700;">🔑 Google / Gemini API Key</span>
-          <span class="badge-pill">Encrypted</span>
+          <span style="font-size:14px; font-weight:700;">🔑 Google (Gemini) API Key</span>
+          <span class="badge-pill">Encrypted Local</span>
         </div>
         <p style="font-size:12px; color:var(--text-secondary); line-height:1.45; margin-bottom:14px;">
-          Your Gemini API Key is the <b>only credential</b> you need. It is encrypted locally in Android Keystore and is <b>never</b> uploaded to Drive backups or exported JSON files.
+          Enter your own Google AI Studio key once. Stored encrypted inside Android Keystore on this phone only — never shared with any external server.
         </p>
         <div class="input-group">
-          <label>Google / Gemini API Key</label>
-          <input type="password" id="onboard-gemini-key" class="glass-input" placeholder="AIza..." oninput="liveCheckOnboardKey()" autocomplete="off" />
+          <label>Gemini API Key</label>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <input type="password" id="onboard-gemini-key" class="glass-input" style="flex:1;" placeholder="AIza..." oninput="liveCheckOnboardKey()" autocomplete="off" />
+            <button type="button" class="glass-btn" style="padding:9px 11px; font-size:13px;" onclick="toggleKeyVisibility('onboard-gemini-key', this)" title="Show/Hide key">👁️</button>
+          </div>
           <div id="onboard-key-hint" style="font-size:11px; margin-top:5px; color:var(--text-secondary);"></div>
         </div>
-        <button class="glass-btn primary" style="width:100%; margin-top:4px;" onclick="completeApiKeyOnboarding()">Save Key &amp; Enter App</button>
-        <button class="glass-btn" style="width:100%; margin-top:8px;" onclick="skipApiKeyOnboarding()">Skip for Now</button>
+        <button class="glass-btn primary" style="width:100%; margin-top:4px;" onclick="completeApiKeyOnboarding()">Save Key &amp; Setup Permissions →</button>
+        <button class="glass-btn" style="width:100%; margin-top:8px;" onclick="skipApiKeyOnboarding()">Skip for Now →</button>
       </div>
 
       <div class="glass" style="padding:13px 15px; font-size:11.5px; color:var(--text-secondary); line-height:1.45;">
-        Tip: Keys start with <code>AIza...</code> (capital <b>I</b>, not lowercase <b>l</b>). Get a key from Google AI Studio and paste it anytime in <b>Profile → Gemini API Key Vault</b>.
+        Tip: Keys start with <code>AIza...</code> (capital <b>I</b>, not lowercase <b>l</b>). You can lock/update your key anytime inside <b>Profile → Gemini API Key Vault</b>.
       </div>
+    </section>
+
+    <!-- ================================================================
+         SCREEN 1C: STEP 4 — LIVE PERMISSION SETUP SCREEN
+         ================================================================ -->
+    <section id="screen-perm-setup" class="screen">
+      <div>
+        <div class="login-top-badge">Step 4 of 4</div>
+        <h1 class="login-title">Phone Permissions</h1>
+      </div>
+      <p style="font-size:12px; color:var(--text-secondary); text-align:center; margin-bottom:12px; line-height:1.4;">
+        Green = Active live · Red = Needs enabling. Tap any button to jump straight to that Android setting.
+      </p>
+      <div id="onboard-perms-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;"></div>
+      <button class="glass-btn primary" style="width:100%; margin-bottom:8px;" onclick="finishLocalOnboarding()">Finish &amp; Open Talim AI →</button>
+      <button class="glass-btn" style="width:100%; font-size:12px;" onclick="refreshNativeStatus(); runSelfScan({ verifyNetwork: false, silent: true });">↻ Refresh Live Status</button>
     </section>
 
     <!-- ================================================================
@@ -1498,6 +1497,10 @@
           <input type="text" id="edit-name" class="glass-input" />
         </div>
         <div class="input-group">
+          <label>Nickname (Optional)</label>
+          <input type="text" id="edit-nickname" class="glass-input" placeholder="e.g. Boss, Bhai" />
+        </div>
+        <div class="input-group">
           <label>City / Location</label>
           <input type="text" id="edit-location" class="glass-input" />
         </div>
@@ -1568,7 +1571,10 @@
         <div id="vault-unlocked-view" style="display:none;">
           <div class="input-group">
             <label>Gemini API Key</label>
-            <input type="password" id="cfg-gemini" class="glass-input" placeholder="AIza..." />
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input type="password" id="cfg-gemini" class="glass-input" style="flex:1;" placeholder="AIza..." autocomplete="off" />
+              <button type="button" class="glass-btn" style="padding:9px 11px; font-size:13px;" onclick="toggleKeyVisibility('cfg-gemini', this)" title="Show/Hide key">👁️</button>
+            </div>
           </div>
           <div class="input-group">
             <label>AI Studio Model (Fast Reply)</label>
@@ -1652,43 +1658,23 @@
         </div>
       </div>
 
-      <!-- Local-First & Private Google Drive (appDataFolder) Backup Card -->
+      <!-- Strictly Local Data & JSON Backup Card -->
       <div class="glass" id="backup-settings-card" style="padding:16px; margin-bottom:14px;">
         <div class="section-head" style="margin-top:0;">
-          <h4>☁️ Local-First &amp; Google Drive Backup</h4>
-          <span class="badge-pill" id="drive-status-badge">Local Only</span>
+          <h4>💾 Local Data &amp; Backup</h4>
+          <span class="badge-pill" id="drive-status-badge" style="border-color:rgba(34,197,94,0.5);">Local Only</span>
         </div>
-        <p style="font-size:11.5px; color:var(--text-secondary); margin-bottom:9px; line-height:1.4;">
-          All chats, voice logs, memories &amp; preferences are saved locally first (works offline). With Google Sign-In, a compressed backup (<code>assistant_backup.json.gz</code>) syncs privately to Drive <code>appDataFolder</code>. Your Gemini API key is never included in backups.
+        <p style="font-size:11.5px; color:var(--text-secondary); margin-bottom:10px; line-height:1.4;">
+          All chat history, memories, profile, DP, and encrypted Gemini API key stay strictly on this phone (never uploaded to any server). Export a manual <code>.json</code> backup anytime — API keys are excluded from exports.
         </p>
-        <div id="drive-account-email" style="font-size:11.5px; font-weight:600; margin-bottom:3px;">Not signed in with Google (Local Only).</div>
-        <div id="drive-last-backup" style="font-size:11px; color:var(--text-secondary); margin-bottom:10px;">No Drive backup uploaded yet.</div>
         <div style="display:flex; gap:8px; margin-bottom:8px;">
-          <button class="glass-btn primary" style="flex:1; font-size:12px;" onclick="handleGoogleSignIn(false)" id="drive-signin-btn">Continue with Google</button>
-          <button class="glass-btn" style="flex:1; font-size:12px; display:none;" onclick="signOutGoogleDriveUI()" id="drive-signout-btn">Sign Out</button>
-        </div>
-        <div style="display:flex; gap:8px; margin-bottom:8px;">
-          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="backupNowUI()">Backup Now</button>
-          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="restoreFromDriveUI()">Restore from Drive</button>
+          <button class="glass-btn primary" style="flex:1; font-size:12px;" onclick="exportBackupJsonUI()">Export JSON</button>
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="importBackupJsonUI()">Import JSON</button>
         </div>
         <div style="display:flex; gap:8px; margin-bottom:10px;">
-          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="exportBackupJsonUI()">Export Backup (.json)</button>
-          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="importBackupJsonUI()">Import Backup (.json)</button>
+          <button class="glass-btn" style="flex:1; font-size:12px; border-color:rgba(255,77,79,0.55);" onclick="clearAllLocalDataUI()">Clear Local History</button>
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="reopenSetupWizard()">Setup Wizard</button>
         </div>
-        <details style="border-top:1px solid var(--glass-border); padding-top:9px; margin-bottom:10px;">
-          <summary style="font-size:11.5px; color:var(--text-secondary); cursor:pointer; font-weight:600;">OAuth Client ID Setup (Google Cloud Console)</summary>
-          <div style="margin-top:8px;">
-            <p style="font-size:11px; color:var(--text-secondary); line-height:1.38; margin-bottom:7px;">
-              Optional if not baked at build time. Create an <b>Android OAuth 2.0 Client ID</b> for package <code>com.talim.ai</code> with your signing SHA-1 and scope <code>drive.appdata</code>. Redirect: <code>com.talim.ai:/oauth2redirect</code>.
-            </p>
-            <div class="input-group" style="margin-bottom:6px;">
-              <label>Android OAuth Client ID</label>
-              <input type="text" id="cfg-google-client-id" class="glass-input" placeholder="123456-abc.apps.googleusercontent.com" />
-              <div id="oauth-client-id-status" style="font-size:10.5px; color:var(--text-secondary); margin-top:4px;"></div>
-            </div>
-            <button class="glass-btn" style="width:100%; font-size:11.5px;" onclick="saveGoogleOAuthClientIdUI()">Save Client ID (Override)</button>
-          </div>
-        </details>
         <div class="input-group" style="margin-bottom:0;">
           <label>GitHub Repository (Reference)</label>
           <input type="text" id="cfg-github-repo" class="glass-input" placeholder="e.g. username/repo-name" onchange="saveGithubRepoRef()" />
@@ -1771,7 +1757,7 @@
     const DEFAULT_MSG_TEXT = "Hello! Main Talim AI hoon. Tum bol kar phone control kar sakte ho ya mujhse koi bhi sawaal pooch sakte ho.";
 
     let state = {
-      profile: { name: "Taleem", location: "Lucknow, India", bio: "Helpful, smart and friendly personal AI." },
+      profile: { name: "Taleem", nickname: "", location: "Lucknow, India", bio: "Helpful, smart and friendly personal AI." },
       theme: "crimson",
       memories: [...DEFAULT_MEMORIES],
       history: [...DEFAULT_HISTORY],
@@ -1816,7 +1802,7 @@
       document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
       document.getElementById(id).classList.add("active");
       const nav = document.getElementById("bottom-nav");
-      if (id === "screen-login" || id === "screen-api-setup") {
+      if (id === "screen-login" || id === "screen-api-setup" || id === "screen-perm-setup") {
         nav.classList.remove("visible");
       } else {
         nav.classList.add("visible");
@@ -1912,10 +1898,8 @@
       const statusLabel = driveStatus.status || (driveStatus.signedIn ? "Drive Connected" : "Local Only");
       const badge = document.getElementById("drive-status-badge");
       if (badge) {
-        badge.textContent = statusLabel;
-        badge.style.borderColor = statusLabel === "Drive Connected"
-          ? "rgba(34,197,94,0.6)"
-          : (statusLabel === "Sync Error" ? "rgba(255,77,79,0.6)" : "var(--glass-border)");
+        badge.textContent = "Local Only";
+        badge.style.borderColor = "rgba(34,197,94,0.5)";
       }
       const emailEl = document.getElementById("drive-account-email");
       const subEl = document.getElementById("prof-sub");
@@ -2279,8 +2263,12 @@
        ===================================================================== */
     function saveProfile() {
       state.profile.name = document.getElementById("edit-name").value.trim() || "Taleem";
+      state.profile.nickname = (document.getElementById("edit-nickname")?.value || "").trim();
       state.profile.location = document.getElementById("edit-location").value.trim() || "India";
       state.profile.bio = document.getElementById("edit-bio").value.trim();
+      if (isNativeBridgeLive() && window.AndroidBridge.saveLocalOnboardingProfile) {
+        window.AndroidBridge.saveLocalOnboardingProfile(state.profile.name, state.profile.nickname);
+      }
       saveLocalState();
       renderProfile();
       pushUserContextToNative();
@@ -2465,6 +2453,12 @@
           });
         return;
       }
+      if (perm.action === "requestCameraPermission" && isNativeBridgeLive() && window.AndroidBridge.requestCameraPermission) {
+        window.AndroidBridge.requestCameraPermission();
+        showToast("Requesting Camera permission...");
+        setTimeout(() => { window.refreshNativeStatus(); runSelfScan({ verifyNetwork: false, silent: true }); }, 700);
+        return;
+      }
       const called = callAndroidBridge(perm.action);
       if (called) {
         showToast("Opening " + perm.title + "...");
@@ -2552,6 +2546,41 @@
           </div>
         `;
       }).join("");
+
+      const obList = document.getElementById("onboard-perms-list");
+      if (obList) {
+        const coreKeys = [
+          { key: "microphone", title: "Microphone", desc: "Voice commands & 'Talim' wake-word.", action: "requestMicPermission" },
+          { key: "camera", title: "Camera Vision", desc: "Single-frame vision when you ask.", action: "requestCameraPermission" },
+          { key: "overlay", title: "Floating Overlay", desc: "Draggable Talim Orb over apps.", action: "openOverlaySettings" },
+          { key: "accessibility", title: "Accessibility (Screen Control)", desc: "Hands-free Read → Act control.", action: "openAccessibilitySettings" },
+          { key: "notifications", title: "Notifications", desc: "Synced Mute / Pause / Stop controls.", action: "openNotificationSettings" },
+          { key: "battery", title: "Unrestricted Battery", desc: "Keeps wake-word & Orb alive.", action: "openBatterySettings" }
+        ];
+        obList.innerHTML = coreKeys.map(item => {
+          let ok = !!state.permState[item.key];
+          let statusTxt = ok ? "● Active" : "● OFF";
+          if (item.key === "accessibility" && bridgeLive) {
+            const live = !!state.permState.accessibility_connected;
+            const inSet = !!state.permState.accessibility_enabled;
+            ok = live;
+            statusTxt = live ? "● Live" : (inSet ? "● Unbound" : "● OFF");
+          }
+          const color = ok ? "#4ade80" : "#f87171";
+          const border = ok ? "rgba(74,222,128,0.45)" : "rgba(248,113,113,0.45)";
+          return `
+            <div class="glass perm-card" style="border-color:${border}; padding:11px 13px;">
+              <div class="perm-info">
+                <h5>${esc(item.title)} <span style="color:${color}; font-size:11px; margin-left:4px;">${statusTxt}</span></h5>
+                <p>${esc(item.desc)}</p>
+              </div>
+              <button class="glass-btn perm-btn ${ok ? "granted" : ""}" onclick='openPermissionSettings(${JSON.stringify(item)})'>
+                ${ok ? "OK" : "Open →"}
+              </button>
+            </div>
+          `;
+        }).join("");
+      }
     }
 
     /* =====================================================================
@@ -2887,6 +2916,9 @@
     });
 
     async function processCommand(text) {
+      // Strip optional leading wake-word so "Talim YouTube open karo" works identically on mic tap too
+      const wakeStripped = text.replace(/^(?:hey\s+|ok\s+|hello\s+|suno\s+)?(?:talim|taleem|taalim|तालीम)(?:\s+ai)?[\s,.:!?।]+/i, "").trim();
+      if (wakeStripped) text = wakeStripped;
       const q = text.toLowerCase();
       document.getElementById("voice-status").textContent = "Thinking...";
       addHistory(text, "voice");
@@ -2918,6 +2950,10 @@
             const msg = dr.spoken || (dr.ok ? "Done." : (dr.reason || dr.error || "Action blocked."));
             showToast((dr.ok ? "✓ " : "⚠️ ") + msg);
             return replyVoice(msg);
+          }
+          if (dr.needsReadScreen) {
+            readScreenNow(true);
+            return;
           }
           if (dr.needsAgent) {
             document.getElementById("agent-goal-input").value = dr.goal || text;
@@ -3115,6 +3151,13 @@
             }
             return;
           }
+          if (dr.needsReadScreen) {
+            state.messages.push({ role: "ai", text: "📱 Reading active screen & speaking aloud…", meta: "Read Screen" });
+            saveLocalState();
+            renderChat();
+            readScreenNow(true);
+            return;
+          }
           if (dr.needsAgent) {
             const goal = dr.goal || text;
             const msg = "Screen agent chala raha hoon: " + goal;
@@ -3206,10 +3249,13 @@
 
     function renderProfile() {
       applyProfileAvatar(window._cachedAvatarDataUrl || "");
-      document.getElementById("dash-name").textContent = "Hello, " + state.profile.name;
+      const greetingName = state.profile.nickname || state.profile.name;
+      document.getElementById("dash-name").textContent = "Hello, " + greetingName;
       document.getElementById("dash-location").textContent = state.profile.location + " ▾";
-      document.getElementById("prof-title").textContent = state.profile.name;
+      document.getElementById("prof-title").textContent = state.profile.name + (state.profile.nickname ? ` (${state.profile.nickname})` : "");
       document.getElementById("edit-name").value = state.profile.name;
+      const nickEl = document.getElementById("edit-nickname");
+      if (nickEl) nickEl.value = state.profile.nickname || "";
       document.getElementById("edit-location").value = state.profile.location;
       document.getElementById("edit-bio").value = state.profile.bio || "";
       document.getElementById("cfg-gemini").value = TALIM_CONFIG.GEMINI_API_KEY;
@@ -3568,7 +3614,7 @@
 
     function applyProfileAvatar(dataUrl) {
       window._cachedAvatarDataUrl = dataUrl || "";
-      ["dash-avatar", "prof-avatar"].forEach(id => {
+      ["onboard-avatar", "dash-avatar", "prof-avatar"].forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
         if (dataUrl && dataUrl.startsWith("data:image/")) {
@@ -3615,6 +3661,35 @@
       hint.textContent = "✓ Key format looks good!"; hint.style.color = "#86efac";
     }
 
+    function toggleKeyVisibility(inputId, btn) {
+      const inp = document.getElementById(inputId);
+      if (!inp) return;
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      if (btn) btn.textContent = show ? "🙈" : "👁️";
+    }
+
+    function completeProfileOnboardingStep() {
+      const name = (document.getElementById("onboard-name")?.value || "").trim() || state.profile.name || "Taleem";
+      const nick = (document.getElementById("onboard-nickname")?.value || "").trim();
+      state.profile.name = name;
+      state.profile.nickname = nick;
+      saveLocalState();
+      renderProfile();
+      if (isNativeBridgeLive() && window.AndroidBridge.saveLocalOnboardingProfile) {
+        window.AndroidBridge.saveLocalOnboardingProfile(name, nick);
+      }
+      pushUserContextToNative();
+      if (!isTermsAcceptedLocal()) {
+        openDisclosureModal();
+      } else if (!hasGeminiKeyConfigured()) {
+        goScreen("screen-api-setup");
+      } else {
+        window.refreshNativeStatus && window.refreshNativeStatus();
+        goScreen("screen-perm-setup");
+      }
+    }
+
     function completeApiKeyOnboarding() {
       const k = (document.getElementById("onboard-gemini-key")?.value || "").trim();
       if (!k) return showToast("Google / Gemini API key enter karo.");
@@ -3632,15 +3707,48 @@
         } catch (e) {}
       }
       renderProfile();
-      goScreen("screen-home");
+      window.refreshNativeStatus && window.refreshNativeStatus();
+      goScreen("screen-perm-setup");
       showToast("Gemini API key encrypted & saved ✓");
-      scheduleAutoRescan("settings_save");
     }
 
     function skipApiKeyOnboarding() {
       renderProfile();
-      goScreen("screen-home");
+      window.refreshNativeStatus && window.refreshNativeStatus();
+      goScreen("screen-perm-setup");
       showToast("Add your Gemini API key anytime in Profile Vault.");
+    }
+
+    function finishLocalOnboarding() {
+      localStorage.setItem("talim_onboarding_complete_v150", "true");
+      if (isNativeBridgeLive() && window.AndroidBridge.completeOnboarding) {
+        window.AndroidBridge.completeOnboarding();
+      }
+      renderAll();
+      goScreen("screen-home");
+      showToast("Welcome to Talim AI, " + (state.profile.nickname || state.profile.name) + "!");
+      scheduleAutoRescan("onboarding_complete");
+    }
+
+    function reopenSetupWizard() {
+      document.getElementById("onboard-name").value = state.profile.name || "";
+      document.getElementById("onboard-nickname").value = state.profile.nickname || "";
+      goScreen("screen-login");
+    }
+
+    function clearAllLocalDataUI() {
+      if (!confirm("Clear all local chat history, command history, and memories on this phone? (Your Gemini API key and profile photo stay safe.)")) {
+        return;
+      }
+      state.history = [];
+      state.memories = [...DEFAULT_MEMORIES];
+      state.messages = [{ role: "ai", text: DEFAULT_MSG_TEXT }];
+      saveLocalState();
+      if (isNativeBridgeLive() && window.AndroidBridge.clearLocalBackupSnapshot) {
+        window.AndroidBridge.clearLocalBackupSnapshot();
+      }
+      renderAll();
+      showToast("Local history & memories cleared ✓");
     }
 
     function isTermsAcceptedLocal() {
@@ -3665,10 +3773,14 @@
       }
       document.getElementById("disclosure-modal")?.classList.remove("open");
       showToast("Terms & Permissions Disclosure accepted ✓");
-      if (!hasGeminiKeyConfigured()) {
-        goScreen("screen-api-setup");
-      } else {
-        goScreen("screen-home");
+      const obDone = localStorage.getItem("talim_onboarding_complete_v150") === "true"
+        || (isNativeBridgeLive() && window.AndroidBridge.isOnboardingComplete && window.AndroidBridge.isOnboardingComplete());
+      if (!obDone) {
+        if (!hasGeminiKeyConfigured()) goScreen("screen-api-setup");
+        else {
+          window.refreshNativeStatus && window.refreshNativeStatus();
+          goScreen("screen-perm-setup");
+        }
       }
       scheduleAutoRescan("terms");
     }
@@ -3843,26 +3955,38 @@
         const wb = document.getElementById("wake-session-badge");
         if (wb) wb.textContent = defs.wakeSessionState === "ACTIVE_SESSION" ? "🟢 ACTIVE_SESSION" : (defs.wakeModeEnabled ? "STANDBY (Listening 'Talim')" : "STANDBY");
 
-        if (defs.hasGeminiKey) {
+        if (defs.userName && (!state.profile.name || state.profile.name === "Taleem")) {
+          state.profile.name = defs.userName;
+        }
+        if (defs.userNickname && !state.profile.nickname) {
+          state.profile.nickname = defs.userNickname;
+        }
+        const obNameEl = document.getElementById("onboard-name");
+        const obNickEl = document.getElementById("onboard-nickname");
+        if (obNameEl) obNameEl.value = state.profile.name || "";
+        if (obNickEl) obNickEl.value = state.profile.nickname || "";
+        renderProfile();
+
+        if (defs.onboardingComplete) {
           goScreen("screen-home");
           if (!defs.termsAccepted) openDisclosureModal();
-        } else if (defs.googleOnboardDone && defs.termsAccepted) {
-          goScreen("screen-api-setup");
-        } else if (defs.googleOnboardDone || (defs.driveStatus && defs.driveStatus.signedIn)) {
-          openDisclosureModal();
+        } else {
+          goScreen("screen-login");
         }
-        // Snapshot local state immediately so local_state_backup.json stays fresh
         scheduleLocalAndDriveBackup("boot");
       } catch (e) {}
       setTimeout(() => runSelfScan({ verifyNetwork: false, silent: true }), 450);
     } else {
-      updateDriveStatusUI({ status: "Local Only", signedIn: false });
-      const gDone = localStorage.getItem("talim_google_onboard_done_v1") === "true";
-      if (hasGeminiKeyConfigured()) {
+      const obDone = localStorage.getItem("talim_onboarding_complete_v150") === "true";
+      const obNameEl = document.getElementById("onboard-name");
+      const obNickEl = document.getElementById("onboard-nickname");
+      if (obNameEl) obNameEl.value = state.profile.name || "";
+      if (obNickEl) obNickEl.value = state.profile.nickname || "";
+      if (obDone) {
         goScreen("screen-home");
         if (!isTermsAcceptedLocal()) openDisclosureModal();
-      } else if (gDone && isTermsAcceptedLocal()) {
-        goScreen("screen-api-setup");
+      } else {
+        goScreen("screen-login");
       }
     }
   </script>
