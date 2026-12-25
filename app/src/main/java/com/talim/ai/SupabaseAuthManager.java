@@ -308,8 +308,8 @@ public final class SupabaseAuthManager {
             }
             int status = connection.getResponseCode();
             InputStream stream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
-            String payload = readAll(stream);
-            JSONObject response = payload.trim().isEmpty() ? new JSONObject() : new JSONObject(payload);
+            String responsePayload = readAll(stream);
+            JSONObject response = responsePayload.trim().isEmpty() ? new JSONObject() : new JSONObject(responsePayload);
             if (status < 200 || status >= 300) {
                 throw new ApiFailure(status, response.optString("code", ""),
                         firstNonEmpty(response.optString("msg", ""), response.optString("message", ""),
