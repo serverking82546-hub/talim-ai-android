@@ -627,31 +627,70 @@ public class TalimAccessibilityService extends AccessibilityService {
     }
 
     public ActionResult clickNodeByTextDetailed(String query) {
-        ScreenElement target = findElementByQuery(query);
-        if (target == null) {
-            return new ActionResult(false, "none", "Element '" + query + "' not found on screen", false);
-        }
-        return clickNodeByIndexDetailed(target.index);
+        return performTextNodeAction(query, AccessibilityNodeInfo.ACTION_CLICK, true, "ACTION_CLICK");
     }
 
     public ActionResult longClickNodeByTextDetailed(String query) {
-        ScreenElement target = findElementByQuery(query);
-        if (target == null) {
-            return new ActionResult(false, "none", "Element '" + query + "' not found on screen", false);
+        return performTextNodeAction(query, AccessibilityNodeInfo.ACTION_LONG_CLICK, false, "ACTION_LONG_CLICK");
+    }
+
+    private ActionResult performTextNodeAction(String query, int actionId, boolean isClick, String actionLabel) {
+        if (query == null || query.trim().isEmpty()) {
+            return new ActionResult(false, "none", "Empty tap label", false);
         }
-        return longClickNodeByIndexDetailed(target.index);
+        String q = query.trim();
+        String qLow = q.toLowerCase(Locale.ROOT);
+
+        // Enforce sensitive-screen guard on live window before touching any node
+        ScreenSnapshot snap = captureScreenSnapshot();
+        if (snap.sensitive) {
+            return new ActionResult(false, "guard", "Sensitive screen guard paused action: " + snap.sensitiveReason, true);
+        }
+
+        // Fast native live lookup across target application windows (works even beyond MAX_NODES)
+        for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
+            List<AccessibilityNodeInfo> matches = root.findAccessibilityNodeInfosByText(q);
+            if (matches != null && !matches.isEmpty()) {
+                AccessibilityNodeInfo exact = null;
+                AccessibilityNodeInfo partial = null;
+                for (AccessibilityNodeInfo m : matches) {
+                    if (m == null || !m.isVisibleToUser() || m.isPassword()) continue;
+                    String t = m.getText() != null ? m.getText().toString().trim().toLowerCase(Locale.ROOT) : "";
+                    String d = m.getContentDescription() != null ? m.getContentDescription().toString().trim().toLowerCase(Locale.ROOT) : "";
+                    if (t.equals(qLow) || d.equals(qLow)) { exact = m; break; }
+                    if (partial == null) partial = m;
+                }
+                AccessibilityNodeInfo chosen = exact != null ? exact : partial;
+                if (chosen != null && tryPerformActionUpwards(chosen, actionId, isClick)) {
+                    String lbl = chosen.getText() != null ? chosen.getText().toString().trim()
+                            : (chosen.getContentDescription() != null ? chosen.getContentDescription().toString().trim() : q);
+                    Log.i(TAG, actionLabel + " succeeded via findAccessibilityNodeInfosByText on '" + lbl + "'");
+                    return new ActionResult(true, actionLabel, "Clicked '" + truncate(lbl, 40) + "'", false);
+                }
+            }
+        }
+
+        // Fallback to snapshot element (includes contentDescription + gesture coordinate tap)
+        ScreenElement target = findElementByQueryFromList(snap.elements, qLow);
+        if (target == null) {
+            Log.w(TAG, "Element not found on live screen: '" + q + "' (pkg=" + snap.packageName + ", nodes=" + snap.elements.size() + ")");
+            return new ActionResult(false, "none", "Element '" + q + "' not found on screen (" + snap.packageName + ")", false);
+        }
+        return isClick ? clickNodeByIndexDetailed(target.index) : longClickNodeByIndexDetailed(target.index);
     }
 
     private ScreenElement findElementByQuery(String query) {
         if (query == null || query.trim().isEmpty()) return null;
-        String q = query.trim().toLowerCase(Locale.ROOT);
-        ScreenSnapshot snap = captureScreenSnapshot();
+        return findElementByQueryFromList(captureScreenSnapshot().elements, query.trim().toLowerCase(Locale.ROOT));
+    }
+
+    private ScreenElement findElementByQueryFromList(List<ScreenElement> elements, String qLow) {
         ScreenElement partial = null;
-        for (ScreenElement el : snap.elements) {
+        for (ScreenElement el : elements) {
             String t = el.text.toLowerCase(Locale.ROOT);
             String d = el.contentDesc.toLowerCase(Locale.ROOT);
-            if (t.equals(q) || d.equals(q)) return el;
-            if (partial == null && (t.contains(q) || d.contains(q))) partial = el;
+            if (t.equals(qLow) || d.equals(qLow)) return el;
+            if (partial == null && (t.contains(qLow) || d.contains(qLow))) partial = el;
         }
         return partial;
     }

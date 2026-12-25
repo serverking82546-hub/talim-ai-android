@@ -3,7 +3,10 @@ package com.talim.ai;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -24,6 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -31,20 +35,35 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Upgraded Voice Engine:
- * 1. Dual Indian Male / Indian Female voice selection (verified pack in filesDir/voices/ first,
- *    then best matching hi-IN / en-IN Android TextToSpeech voice, then WebView fallback signal).
- * 2. Full "Talim" wake-word & continuous session state machine:
- *    - STANDBY -> phonetic/Hinglish/Devanagari "Talim" -> ACTIVE_SESSION (handles inline commands too!)
- *    - Stays active across multi-turn commands without repeated mic taps.
- *    - Exits back to STANDBY only on explicit dismiss ("ab tum ja sakte ho" / "tum ja sakte ho").
- *    - Automatically pauses/ducks SpeechRecognizer while TTS/voice-pack is speaking to prevent echo loops.
+ * Hardened Voice & TTS Engine (v1.4.2):
+ * 1. Reliable Android TextToSpeech playback:
+ *    - Explicit USAGE_MEDIA + CONTENT_TYPE_SPEECH AudioAttributes + STREAM_MUSIC volume check.
+ *    - Requests & releases AudioManager audio focus so speech is not silently ducked/dropped.
+ *    - Retries with com.google.android.tts if the OEM default engine fails onInit.
+ *    - Queues utterances emitted while TTS is INITIALIZING (with timeout fallback to WebView TTS).
+ *    - Prefers offline hi-IN / en-IN voices, checks setVoice/setLanguage/speak return codes,
+ *      handles API 21+ onError(utteranceId, errorCode), and records exact ttsLastError for diagnostics.
+ * 2. Cross-component live sync bus (MainActivity <-> FloatingOrbService <-> Notification controls)
+ *    so Mute, Pause, Resume, Stop, and Speaking indicators never drift out of sync.
+ * 3. "Talim" wake-word & continuous ACTIVE_SESSION with echo ducking.
  */
 public class VoiceController {
     private static final String TAG = "TalimVoice";
+    private static final String GOOGLE_TTS_PKG = "com.google.android.tts";
 
     public static final String SESSION_STANDBY = "STANDBY";
     public static final String SESSION_ACTIVE = "ACTIVE_SESSION";
+
+    private static final AudioAttributes SPEECH_AUDIO_ATTRS = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build();
+
+    // Lightweight in-process sync bus (MainActivity & FloatingOrbService share the same process)
+    private interface BusListener {
+        void onBusCommand(String cmd, boolean boolArg, VoiceController origin);
+    }
+    private static final CopyOnWriteArraySet<BusListener> BUS_LISTENERS = new CopyOnWriteArraySet<>();
 
     private static final Pattern WAKE_PATTERN = Pattern.compile(
             "(?:^|\\s)(?:hey\\s+|ok\\s+|hello\\s+|sun\\s+|suno\\s+|हे\\s+|ओके\\s+|सुनो\\s+)?"
@@ -88,22 +107,38 @@ public class VoiceController {
     private final Context context;
     private final SecurePrefs prefs;
     private final VoicePackManager voicePack;
+    private final AudioManager audioManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private AudioFocusRequest focusRequest;
+    private final AudioManager.OnAudioFocusChangeListener focusListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            Log.w(TAG, "AudioFocus lost — stopping playback");
+            stopSpeakingInternal();
+            onSpeechEnded();
+        }
+    };
 
     private TextToSpeech tts;
+    private boolean triedGoogleEngineFallback = false;
     private volatile String ttsState = "INITIALIZING";
+    private volatile String ttsEnginePkg = "";
+    private volatile String ttsLastError = "";
+    private volatile String activeVoiceLabel = "";
     private volatile int hiVoiceCount = 0;
     private volatile int enVoiceCount = 0;
     private volatile String playbackState = "idle";
     private volatile String activeSource = "none";
     private volatile boolean muted = false;
     private volatile String lastText = "";
+    private volatile String pendingSpeakText = null;
+    private volatile String activeUtteranceId = "";
     private volatile boolean speaking = false;
 
     private volatile boolean wakeModeEnabled = false;
     private volatile String sessionState = SESSION_STANDBY;
     private volatile boolean duckingForSpeech = false;
     private Runnable restartWakeRunnable;
+    private Runnable pendingInitFallbackRunnable;
 
     private MediaPlayer mediaPlayer;
     private SpeechRecognizer recognizer;
@@ -112,12 +147,49 @@ public class VoiceController {
     private final Map<String, CountDownLatch> synthLatches = new HashMap<>();
     private final Map<String, Boolean> synthResults = new HashMap<>();
 
+    private final BusListener busListener = (cmd, boolArg, origin) -> {
+        if (origin == this) return;
+        mainHandler.post(() -> {
+            switch (cmd) {
+                case "mute":
+                    applyMuteLocal(boolArg, false);
+                    break;
+                case "stop":
+                    stopSpeakingInternal();
+                    pendingSpeakText = null;
+                    onSpeechEnded();
+                    break;
+                case "pause":
+                    pausePlaybackLocal(false);
+                    break;
+                case "resume":
+                    resumePlaybackLocal(false);
+                    break;
+                case "external_playing":
+                    playbackState = boolArg ? "playing" : (muted ? "muted" : "idle");
+                    speaking = boolArg;
+                    emitPlaybackState();
+                    break;
+                default:
+                    break;
+            }
+        });
+    };
+
     public VoiceController(Context context, SecurePrefs prefs, VoicePackManager voicePack) {
         this.context = context.getApplicationContext();
         this.prefs = prefs;
         this.voicePack = voicePack;
+        this.audioManager = (AudioManager) this.context.getSystemService(Context.AUDIO_SERVICE);
         this.muted = prefs.getBoolean(SecurePrefs.K_VOICE_MUTED, false);
-        initTts();
+        BUS_LISTENERS.add(busListener);
+        initTts(null);
+    }
+
+    private void broadcastBus(String cmd, boolean boolArg) {
+        for (BusListener bl : BUS_LISTENERS) {
+            try { bl.onBusCommand(cmd, boolArg, this); } catch (Throwable ignored) {}
+        }
     }
 
     public static WakeParseResult parseWakeWord(String raw) {
@@ -150,6 +222,54 @@ public class VoiceController {
 
     public String getSessionState() { return sessionState; }
     public boolean isWakeModeEnabled() { return wakeModeEnabled; }
+    public String getTtsLastError() { return ttsLastError; }
+
+    public int getMediaVolume() {
+        try { return audioManager != null ? audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) : -1; }
+        catch (Throwable ignored) { return -1; }
+    }
+
+    public int getMediaMaxVolume() {
+        try { return audioManager != null ? audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) : -1; }
+        catch (Throwable ignored) { return -1; }
+    }
+
+    private boolean requestSpeechAudioFocus() {
+        if (audioManager == null) return true;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (focusRequest == null) {
+                    focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                            .setAudioAttributes(SPEECH_AUDIO_ATTRS)
+                            .setAcceptsDelayedFocusGain(false)
+                            .setOnAudioFocusChangeListener(focusListener)
+                            .build();
+                }
+                int res = audioManager.requestAudioFocus(focusRequest);
+                if (res != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    Log.w(TAG, "AudioFocus not granted (code=" + res + "), continuing TTS anyway");
+                }
+                return res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+            } else {
+                int res = audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+                return res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "AudioFocus request error: " + t.getMessage());
+            return false;
+        }
+    }
+
+    private void abandonSpeechAudioFocus() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
+                audioManager.abandonAudioFocusRequest(focusRequest);
+            } else {
+                audioManager.abandonAudioFocus(focusListener);
+            }
+        } catch (Throwable ignored) {}
+    }
 
     public void setWakeModeEnabled(boolean enabled) {
         wakeModeEnabled = enabled;
@@ -198,7 +318,7 @@ public class VoiceController {
             @Override public void onPartial(String text) {}
             @Override public void onError(String message) {
                 if (wakeModeEnabled && !speaking && !duckingForSpeech) {
-                    scheduleWakeRestart(900);
+                    scheduleWakeRestart(950);
                 }
             }
             @Override public void onResult(String text) {
@@ -224,7 +344,6 @@ public class VoiceController {
                         scheduleWakeRestart(450);
                     }
                 } else {
-                    // Already in ACTIVE_SESSION: execute turn directly without repeated mic taps!
                     WakeParseResult wp = parseWakeWord(text);
                     String cmd = (wp.matched && !wp.inlineCommand.isEmpty()) ? wp.inlineCommand : text;
                     if (sessionListener != null) sessionListener.onCommandReady(cmd, false);
@@ -233,40 +352,141 @@ public class VoiceController {
         }, false);
     }
 
-    private void initTts() {
+    private void initTts(String enginePackage) {
         try {
-            tts = new TextToSpeech(context, status -> {
-                if (status == TextToSpeech.SUCCESS && tts != null) {
-                    applyPreferredVoice(prefs.getString(SecurePrefs.K_VOICE_GENDER, "male"));
-                    scanVoices();
-                    ttsState = "READY";
-                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                        @Override public void onStart(String utteranceId) {
-                            if (synthLatches.containsKey(utteranceId)) return;
-                            onSpeechBegan();
-                            activeSource = "android_tts";
-                            playbackState = "playing";
-                            emitPlaybackState();
-                        }
-                        @Override public void onDone(String utteranceId) {
-                            CountDownLatch l = synthLatches.remove(utteranceId);
-                            if (l != null) { synthResults.put(utteranceId, true); l.countDown(); return; }
-                            onSpeechEnded();
-                        }
-                        @Override public void onError(String utteranceId) {
-                            CountDownLatch l = synthLatches.remove(utteranceId);
-                            if (l != null) { synthResults.put(utteranceId, false); l.countDown(); return; }
-                            onSpeechEnded();
-                        }
-                    });
-                } else {
-                    ttsState = "FAILED";
-                }
-                emitPlaybackState();
-            });
+            if (tts != null) {
+                try { tts.shutdown(); } catch (Throwable ignored) {}
+                tts = null;
+            }
+            ttsState = "INITIALIZING";
+            ttsEnginePkg = enginePackage == null ? "default" : enginePackage;
+            TextToSpeech.OnInitListener listener = status -> mainHandler.post(() -> onTtsInitialized(status));
+            tts = (enginePackage == null || enginePackage.isEmpty())
+                    ? new TextToSpeech(context, listener)
+                    : new TextToSpeech(context, listener, enginePackage);
         } catch (Throwable t) {
-            Log.w(TAG, "TTS init failed: " + t.getMessage());
+            Log.e(TAG, "TTS init threw exception (" + ttsEnginePkg + "): " + t.getMessage());
+            ttsLastError = "TTS init error: " + t.getMessage();
+            if (!triedGoogleEngineFallback && !GOOGLE_TTS_PKG.equals(enginePackage)) {
+                triedGoogleEngineFallback = true;
+                initTts(GOOGLE_TTS_PKG);
+                return;
+            }
             ttsState = "UNSUPPORTED";
+            flushPendingSpeakAsFallback();
+            emitPlaybackState();
+        }
+    }
+
+    private void onTtsInitialized(int status) {
+        if (status == TextToSpeech.SUCCESS && tts != null) {
+            try {
+                tts.setAudioAttributes(SPEECH_AUDIO_ATTRS);
+            } catch (Throwable t) {
+                Log.w(TAG, "setAudioAttributes failed: " + t.getMessage());
+            }
+            String defEng = "";
+            try { defEng = tts.getDefaultEngine(); } catch (Throwable ignored) {}
+            if (defEng != null && !defEng.isEmpty()) ttsEnginePkg = defEng;
+
+            applyPreferredVoice(prefs.getString(SecurePrefs.K_VOICE_GENDER, "male"));
+            scanVoices();
+            ttsLastError = (hiVoiceCount == 0 && enVoiceCount == 0)
+                    ? "No Hindi/English TTS voices installed on device — install Google TTS voices."
+                    : "";
+            ttsState = "READY";
+            Log.i(TAG, "TTS READY engine=" + ttsEnginePkg + " hi=" + hiVoiceCount + " en=" + enVoiceCount
+                    + " activeVoice=" + activeVoiceLabel + " mediaVol=" + getMediaVolume() + "/" + getMediaMaxVolume());
+
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override public void onStart(String utteranceId) {
+                    if (synthLatches.containsKey(utteranceId)) return;
+                    mainHandler.post(() -> {
+                        if (!utteranceId.equals(activeUtteranceId)) return;
+                        onSpeechBegan();
+                        activeSource = "android_tts";
+                        playbackState = "playing";
+                        emitPlaybackState();
+                        broadcastBus("external_playing", true);
+                    });
+                }
+                @Override public void onDone(String utteranceId) {
+                    CountDownLatch l = synthLatches.remove(utteranceId);
+                    if (l != null) { synthResults.put(utteranceId, true); l.countDown(); return; }
+                    mainHandler.post(() -> {
+                        if (!utteranceId.equals(activeUtteranceId)) return;
+                        activeUtteranceId = "";
+                        onSpeechEnded();
+                    });
+                }
+                @Override public void onError(String utteranceId) {
+                    onError(utteranceId, TextToSpeech.ERROR);
+                }
+                @Override public void onError(String utteranceId, int errorCode) {
+                    CountDownLatch l = synthLatches.remove(utteranceId);
+                    if (l != null) { synthResults.put(utteranceId, false); l.countDown(); return; }
+                    String err = "TTS playback error: " + mapTtsError(errorCode);
+                    Log.e(TAG, err + " (utterance=" + utteranceId + ")");
+                    mainHandler.post(() -> {
+                        if (!utteranceId.equals(activeUtteranceId)) return;
+                        activeUtteranceId = "";
+                        ttsLastError = err;
+                        speaking = false;
+                        duckingForSpeech = false;
+                        abandonSpeechAudioFocus();
+                        activeSource = "none";
+                        playbackState = "fallback_web_tts";
+                        emitPlaybackState();
+                        if (wakeModeEnabled) scheduleWakeRestart(800);
+                    });
+                }
+                @Override public void onStop(String utteranceId, boolean interrupted) {
+                    if (synthLatches.containsKey(utteranceId)) return;
+                    mainHandler.post(() -> {
+                        if (!utteranceId.equals(activeUtteranceId)) return;
+                        activeUtteranceId = "";
+                        onSpeechEnded();
+                    });
+                }
+            });
+
+            if (pendingInitFallbackRunnable != null) {
+                mainHandler.removeCallbacks(pendingInitFallbackRunnable);
+                pendingInitFallbackRunnable = null;
+            }
+            String queued = pendingSpeakText;
+            pendingSpeakText = null;
+            if (queued != null && !queued.isEmpty() && !muted) {
+                speak(queued);
+                return;
+            }
+        } else {
+            Log.e(TAG, "TTS onInit FAILED status=" + status + " engine=" + ttsEnginePkg);
+            ttsLastError = "TTS engine init failed (status=" + status + ", engine=" + ttsEnginePkg + ")";
+            if (!triedGoogleEngineFallback && !GOOGLE_TTS_PKG.equals(ttsEnginePkg)) {
+                triedGoogleEngineFallback = true;
+                Log.i(TAG, "Retrying TTS init with Google TTS: " + GOOGLE_TTS_PKG);
+                initTts(GOOGLE_TTS_PKG);
+                return;
+            }
+            ttsState = "FAILED";
+            flushPendingSpeakAsFallback();
+        }
+        emitPlaybackState();
+    }
+
+    private void flushPendingSpeakAsFallback() {
+        if (pendingInitFallbackRunnable != null) {
+            mainHandler.removeCallbacks(pendingInitFallbackRunnable);
+            pendingInitFallbackRunnable = null;
+        }
+        if (pendingSpeakText != null && !pendingSpeakText.isEmpty() && !muted) {
+            pendingSpeakText = null;
+            speaking = false;
+            duckingForSpeech = false;
+            activeSource = "none";
+            playbackState = "fallback_web_tts";
+            emitPlaybackState();
         }
     }
 
@@ -280,33 +500,39 @@ public class VoiceController {
     private void onSpeechEnded() {
         speaking = false;
         duckingForSpeech = false;
+        abandonSpeechAudioFocus();
         if (!"paused".equals(playbackState)) {
             playbackState = muted ? "muted" : "idle";
             activeSource = "none";
         }
         emitPlaybackState();
-        if (wakeModeEnabled) scheduleWakeRestart(550);
+        broadcastBus("external_playing", false);
+        if (wakeModeEnabled) scheduleWakeRestart(600);
     }
 
     private void applyPreferredVoice(String gender) {
         if (tts == null) return;
         boolean wantFemale = "female".equalsIgnoreCase(gender);
+        boolean voiceSetOk = false;
         try {
             Set<Voice> voices = tts.getVoices();
             if (voices != null && !voices.isEmpty()) {
                 Voice best = null;
                 int bestScore = -1;
                 for (Voice v : voices) {
-                    if (v.getLocale() == null) continue;
+                    if (v == null || v.getLocale() == null) continue;
                     String lang = v.getLocale().getLanguage().toLowerCase(Locale.ROOT);
                     String country = v.getLocale().getCountry().toUpperCase(Locale.ROOT);
-                    String name = v.getName().toLowerCase(Locale.ROOT);
+                    String name = v.getName() == null ? "" : v.getName().toLowerCase(Locale.ROOT);
                     int score = 0;
-                    if (lang.equals("hi") && country.equals("IN")) score += 40;
-                    else if (lang.equals("en") && country.equals("IN")) score += 32;
-                    else if (lang.equals("hi")) score += 25;
-                    else if (lang.equals("en")) score += 10;
+                    if (lang.equals("hi") && country.equals("IN")) score += 45;
+                    else if (lang.equals("en") && country.equals("IN")) score += 38;
+                    else if (lang.equals("hi")) score += 28;
+                    else if (lang.equals("en")) score += 16;
                     else continue;
+
+                    // Strongly prefer offline-ready voices so TTS never fails silently offline
+                    if (!v.isNetworkConnectionRequired()) score += 30;
 
                     boolean looksFemale = name.contains("female") || name.contains("hid") || name.contains("hie")
                             || name.contains("aditi") || name.contains("swara") || name.contains("heera")
@@ -314,21 +540,40 @@ public class VoiceController {
                     boolean looksMale = name.contains("male") || name.contains("hia") || name.contains("hib")
                             || name.contains("madhur") || name.contains("prabhat") || name.contains("ravi")
                             || name.contains("-d-") || name.contains("-b-");
-                    if (wantFemale && looksFemale) score += 25;
-                    if (!wantFemale && looksMale) score += 25;
-                    if (!v.isNetworkConnectionRequired()) score += 8;
+                    if (wantFemale && looksFemale) score += 20;
+                    if (!wantFemale && looksMale) score += 20;
                     if (score > bestScore) { bestScore = score; best = v; }
                 }
-                if (best != null) tts.setVoice(best);
-            } else {
-                int res = tts.setLanguage(new Locale("hi", "IN"));
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(new Locale("en", "IN"));
+                if (best != null) {
+                    int vr = tts.setVoice(best);
+                    if (vr == TextToSpeech.SUCCESS) {
+                        voiceSetOk = true;
+                        activeVoiceLabel = best.getName() + " (" + best.getLocale().toLanguageTag() + ")";
+                    } else {
+                        Log.w(TAG, "setVoice failed code=" + vr + " for " + best.getName());
+                    }
                 }
             }
-            tts.setPitch(wantFemale ? 1.12f : 0.88f);
-            tts.setSpeechRate(wantFemale ? 1.03f : 0.99f);
-        } catch (Throwable ignored) {}
+            if (!voiceSetOk) {
+                Locale[] fallbacks = { new Locale("hi", "IN"), new Locale("en", "IN"), Locale.ENGLISH, Locale.getDefault() };
+                for (Locale loc : fallbacks) {
+                    int lr = tts.setLanguage(loc);
+                    if (lr != TextToSpeech.LANG_MISSING_DATA && lr != TextToSpeech.LANG_NOT_SUPPORTED) {
+                        activeVoiceLabel = loc.toLanguageTag() + " (locale)";
+                        voiceSetOk = true;
+                        break;
+                    }
+                }
+                if (!voiceSetOk) {
+                    Log.w(TAG, "No supported hi-IN / en-IN / en TTS language found on device");
+                    ttsLastError = "Hindi/English TTS voice data missing — tap Install Voices.";
+                }
+            }
+            tts.setPitch(wantFemale ? 1.10f : 0.90f);
+            tts.setSpeechRate(wantFemale ? 1.02f : 0.98f);
+        } catch (Throwable t) {
+            Log.w(TAG, "applyPreferredVoice error: " + t.getMessage());
+        }
     }
 
     private void scanVoices() {
@@ -338,7 +583,7 @@ public class VoiceController {
                 Set<Voice> voices = tts.getVoices();
                 if (voices != null) {
                     for (Voice v : voices) {
-                        if (v.getLocale() == null) continue;
+                        if (v == null || v.getLocale() == null) continue;
                         String lang = v.getLocale().getLanguage().toLowerCase(Locale.ROOT);
                         if (lang.equals("hi")) hi++;
                         if (lang.equals("en")) en++;
@@ -358,9 +603,17 @@ public class VoiceController {
         JSONObject j = new JSONObject();
         try {
             if ("READY".equals(ttsState)) scanVoices();
+            int vol = getMediaVolume();
+            int maxVol = getMediaMaxVolume();
             j.put("ttsState", ttsState);
+            j.put("ttsEngine", ttsEnginePkg);
+            j.put("ttsLastError", ttsLastError);
+            j.put("activeVoice", activeVoiceLabel);
             j.put("hiVoiceCount", hiVoiceCount);
             j.put("enVoiceCount", enVoiceCount);
+            j.put("mediaVolume", vol);
+            j.put("mediaMaxVolume", maxVol);
+            j.put("volumeZero", vol == 0 && maxVol > 0);
             j.put("playbackState", muted ? "muted" : playbackState);
             j.put("muted", muted);
             j.put("speaking", speaking);
@@ -382,75 +635,152 @@ public class VoiceController {
     }
 
     public void setMuted(boolean m) {
+        applyMuteLocal(m, true);
+    }
+
+    private void applyMuteLocal(boolean m, boolean broadcast) {
         muted = m;
         prefs.putBoolean(SecurePrefs.K_VOICE_MUTED, m);
-        if (m) { stopSpeakingInternal(); playbackState = "muted"; duckingForSpeech = false; }
-        else if ("muted".equals(playbackState)) playbackState = "idle";
+        if (m) {
+            pendingSpeakText = null;
+            stopSpeakingInternal();
+            abandonSpeechAudioFocus();
+            playbackState = "muted";
+            duckingForSpeech = false;
+        } else if ("muted".equals(playbackState)) {
+            playbackState = "idle";
+        }
         emitPlaybackState();
+        if (broadcast) broadcastBus("mute", m);
     }
 
     public void pausePlayback() {
-        mainHandler.post(() -> {
-            if (mediaPlayer != null && mediaPlayer.isPlaying()) {
-                mediaPlayer.pause();
-                onSpeechEnded();
-                playbackState = "paused";
-                emitPlaybackState();
-                return;
-            }
-            if (tts != null && speaking) {
-                tts.stop();
-                onSpeechEnded();
-                playbackState = "paused";
-                emitPlaybackState();
-            }
-        });
+        mainHandler.post(() -> pausePlaybackLocal(true));
+    }
+
+    private void pausePlaybackLocal(boolean broadcast) {
+        if (mediaPlayer != null && mediaPlayer.isPlaying()) {
+            try { mediaPlayer.pause(); } catch (Throwable ignored) {}
+            speaking = false;
+            duckingForSpeech = false;
+            abandonSpeechAudioFocus();
+            playbackState = "paused";
+            emitPlaybackState();
+            if (broadcast) broadcastBus("pause", false);
+            return;
+        }
+        if (tts != null && speaking) {
+            activeUtteranceId = "";
+            try { tts.stop(); } catch (Throwable ignored) {}
+            speaking = false;
+            duckingForSpeech = false;
+            abandonSpeechAudioFocus();
+            playbackState = "paused";
+            emitPlaybackState();
+            if (broadcast) broadcastBus("pause", false);
+        }
     }
 
     public void resumePlayback() {
-        mainHandler.post(() -> {
-            if (muted) setMuted(false);
-            if (mediaPlayer != null && "paused".equals(playbackState)) {
-                try {
-                    onSpeechBegan();
-                    mediaPlayer.start();
-                    activeSource = "voice_pack";
-                    playbackState = "playing";
-                    emitPlaybackState();
-                    return;
-                } catch (Throwable ignored) {}
-            }
-            if ("paused".equals(playbackState) && lastText != null && !lastText.isEmpty()) speak(lastText);
-        });
+        mainHandler.post(() -> resumePlaybackLocal(true));
+    }
+
+    private void resumePlaybackLocal(boolean broadcast) {
+        if (muted) applyMuteLocal(false, broadcast);
+        if (mediaPlayer != null && "paused".equals(playbackState)) {
+            try {
+                requestSpeechAudioFocus();
+                onSpeechBegan();
+                mediaPlayer.start();
+                activeSource = "voice_pack";
+                playbackState = "playing";
+                emitPlaybackState();
+                if (broadcast) broadcastBus("resume", false);
+                return;
+            } catch (Throwable ignored) {}
+        }
+        if ("paused".equals(playbackState) && lastText != null && !lastText.isEmpty()) {
+            if (broadcast) broadcastBus("resume", false);
+            speak(lastText);
+        }
     }
 
     public void speak(String text) {
         if (text == null || text.trim().isEmpty()) return;
-        String clean = text.replaceAll("[*#_`]", "").trim();
+        // Strip markdown syntax & noisy emoji bullets so TTS sounds natural
+        String clean = text.replaceAll("[*#_`~>|]", " ").replaceAll("\\s+", " ").trim();
+        if (clean.isEmpty()) return;
+        if (clean.length() > 1400) clean = clean.substring(0, 1400);
         lastText = clean;
-        if (muted) { playbackState = "muted"; emitPlaybackState(); return; }
 
+        if (muted) {
+            Log.i(TAG, "speak() skipped — user muted");
+            playbackState = "muted";
+            emitPlaybackState();
+            return;
+        }
+
+        final String finalClean = clean;
         mainHandler.post(() -> {
             stopSpeakingInternal();
 
+            int vol = getMediaVolume();
+            int maxVol = getMediaMaxVolume();
+            if (vol == 0 && maxVol > 0) {
+                Log.w(TAG, "STREAM_MUSIC volume is 0/" + maxVol + " — user will not hear audio!");
+            }
+
             // Priority 1: Active verified voice pack in filesDir/voices/<indian_male|indian_female>
             if (voicePack != null) {
-                File clip = voicePack.getVerifiedClipForText(voicePack.getActivePackId(), clean);
+                File clip = voicePack.getVerifiedClipForText(voicePack.getActivePackId(), finalClean);
                 if (clip != null && playAudioFile(clip)) return;
             }
 
-            // Priority 2: Native Android TTS matching active Indian Male/Female voice
-            if ("READY".equals(ttsState) && tts != null) {
-                applyPreferredVoice(prefs.getString(SecurePrefs.K_VOICE_GENDER, "male"));
-                onSpeechBegan();
-                activeSource = "android_tts";
-                playbackState = "playing";
-                emitPlaybackState();
-                tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString());
+            // Priority 2: Wait briefly if TTS is still initializing (avoid premature silence!)
+            if ("INITIALIZING".equals(ttsState)) {
+                pendingSpeakText = finalClean;
+                if (pendingInitFallbackRunnable != null) mainHandler.removeCallbacks(pendingInitFallbackRunnable);
+                pendingInitFallbackRunnable = this::flushPendingSpeakAsFallback;
+                mainHandler.postDelayed(pendingInitFallbackRunnable, 2800L);
+                Log.i(TAG, "TTS still INITIALIZING — queued utterance (" + finalClean.length() + " chars)");
                 return;
             }
 
-            // Priority 3: WebView fallback signal
+            // Priority 3: Native Android TextToSpeech (STREAM_MUSIC + AudioFocus)
+            if ("READY".equals(ttsState) && tts != null) {
+                applyPreferredVoice(prefs.getString(SecurePrefs.K_VOICE_GENDER, "male"));
+                requestSpeechAudioFocus();
+                onSpeechBegan();
+                String uid = "talim_" + UUID.randomUUID();
+                activeUtteranceId = uid;
+                activeSource = "android_tts";
+                playbackState = "playing";
+                emitPlaybackState();
+                broadcastBus("external_playing", true);
+
+                Bundle params = new Bundle();
+                params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
+                params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
+                int r = tts.speak(finalClean, TextToSpeech.QUEUE_FLUSH, params, uid);
+                if (r != TextToSpeech.SUCCESS) {
+                    ttsLastError = "tts.speak() returned ERROR (engine=" + ttsEnginePkg + ")";
+                    Log.e(TAG, ttsLastError);
+                    activeUtteranceId = "";
+                    speaking = false;
+                    duckingForSpeech = false;
+                    abandonSpeechAudioFocus();
+                    activeSource = "none";
+                    playbackState = "fallback_web_tts";
+                    emitPlaybackState();
+                    if (wakeModeEnabled) scheduleWakeRestart(800);
+                } else {
+                    Log.i(TAG, "TTS speak queued OK (" + finalClean.length() + " chars, voice=" + activeVoiceLabel + ", vol=" + vol + "/" + maxVol + ")");
+                }
+                return;
+            }
+
+            // Priority 4: WebView speechSynthesis fallback signal
+            Log.w(TAG, "TTS unavailable (state=" + ttsState + ", err=" + ttsLastError + ") — signaling WebView fallback");
             speaking = false;
             duckingForSpeech = false;
             activeSource = "none";
@@ -462,23 +792,29 @@ public class VoiceController {
     private boolean playAudioFile(File file) {
         try {
             releaseMediaPlayer();
+            requestSpeechAudioFocus();
             mediaPlayer = new MediaPlayer();
-            mediaPlayer.setAudioAttributes(new AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).build());
+            mediaPlayer.setAudioAttributes(SPEECH_AUDIO_ATTRS);
             mediaPlayer.setDataSource(file.getAbsolutePath());
             mediaPlayer.setOnCompletionListener(mp -> { releaseMediaPlayer(); onSpeechEnded(); });
-            mediaPlayer.setOnErrorListener((mp, w, e) -> { releaseMediaPlayer(); onSpeechEnded(); return false; });
+            mediaPlayer.setOnErrorListener((mp, w, e) -> {
+                Log.w(TAG, "MediaPlayer pack error what=" + w + " extra=" + e);
+                releaseMediaPlayer();
+                onSpeechEnded();
+                return true;
+            });
             mediaPlayer.prepare();
             onSpeechBegan();
             mediaPlayer.start();
             activeSource = "voice_pack";
             playbackState = "playing";
             emitPlaybackState();
+            broadcastBus("external_playing", true);
             return true;
         } catch (Throwable t) {
             Log.w(TAG, "Pack clip failed, fallback to TTS: " + t.getMessage());
             releaseMediaPlayer();
+            abandonSpeechAudioFocus();
             duckingForSpeech = false;
             return false;
         }
@@ -518,13 +854,16 @@ public class VoiceController {
 
     public void stopSpeaking() {
         mainHandler.post(() -> {
+            pendingSpeakText = null;
             stopSpeakingInternal();
             onSpeechEnded();
+            broadcastBus("stop", false);
         });
     }
 
     private void stopSpeakingInternal() {
         speaking = false;
+        activeUtteranceId = "";
         releaseMediaPlayer();
         if (tts != null) { try { tts.stop(); } catch (Throwable ignored) {} }
     }
@@ -540,6 +879,7 @@ public class VoiceController {
         cancelPendingWakeRestart();
         mainHandler.post(() -> {
             stopSpeakingInternal();
+            abandonSpeechAudioFocus();
             duckingForSpeech = false;
             startListeningInternal(callback, true);
         });
@@ -561,7 +901,7 @@ public class VoiceController {
                 @Override public void onEndOfSpeech() {}
                 @Override public void onError(int error) {
                     if (callback != null) callback.onError(mapError(error));
-                    if (!userInitiated && wakeModeEnabled && !speaking && !duckingForSpeech) scheduleWakeRestart(900);
+                    if (!userInitiated && wakeModeEnabled && !speaking && !duckingForSpeech) scheduleWakeRestart(950);
                 }
                 @Override public void onResults(Bundle results) {
                     ArrayList<String> list = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
@@ -600,6 +940,19 @@ public class VoiceController {
         }
     }
 
+    private static String mapTtsError(int code) {
+        switch (code) {
+            case TextToSpeech.ERROR_SYNTHESIS: return "ERROR_SYNTHESIS";
+            case TextToSpeech.ERROR_SERVICE: return "ERROR_SERVICE";
+            case TextToSpeech.ERROR_OUTPUT: return "ERROR_OUTPUT";
+            case TextToSpeech.ERROR_NETWORK: return "ERROR_NETWORK";
+            case TextToSpeech.ERROR_NETWORK_TIMEOUT: return "ERROR_NETWORK_TIMEOUT";
+            case TextToSpeech.ERROR_INVALID_REQUEST: return "ERROR_INVALID_REQUEST";
+            case TextToSpeech.ERROR_NOT_INSTALLED_YET: return "ERROR_NOT_INSTALLED_YET";
+            default: return "ERROR(" + code + ")";
+        }
+    }
+
     private static String mapError(int code) {
         switch (code) {
             case SpeechRecognizer.ERROR_AUDIO: return "Audio recording error";
@@ -613,9 +966,15 @@ public class VoiceController {
     }
 
     public void release() {
+        BUS_LISTENERS.remove(busListener);
         cancelPendingWakeRestart();
+        if (pendingInitFallbackRunnable != null) {
+            mainHandler.removeCallbacks(pendingInitFallbackRunnable);
+            pendingInitFallbackRunnable = null;
+        }
         stopListening();
         releaseMediaPlayer();
+        abandonSpeechAudioFocus();
         if (tts != null) { try { tts.stop(); tts.shutdown(); } catch (Throwable ignored) {} tts = null; }
     }
 }

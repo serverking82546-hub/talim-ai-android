@@ -45,6 +45,174 @@ public class ScreenAgentController {
         if (worker != null) worker.interrupt();
     }
 
+    /**
+     * Unified deterministic Read -> Act command router shared by Floating Orb, Voice tab, and Chat tab.
+     * Automatically reads the live active window and executes open app, global actions, scroll,
+     * direct tap/long-click by text/description, and text input — enforcing the sensitive-screen guard.
+     */
+    public static JSONObject tryDirectAction(DeviceController device, String rawText) {
+        JSONObject out = new JSONObject();
+        try {
+            if (rawText == null || rawText.trim().isEmpty()) {
+                return out.put("handled", false);
+            }
+            String text = rawText.trim();
+            String q = text.toLowerCase(Locale.ROOT).replaceAll("[.!?।,]+$", "").trim();
+
+            // 1. Multi-step compound goals -> hand off to Gemini ScreenAgent loop
+            if (q.contains("khol ke") || q.contains("open and ") || q.contains("me ja ke")
+                    || q.contains("me jakar") || q.contains("search ") || q.contains("dhoondho")
+                    || q.contains("dhundo") || q.contains("bhejo")) {
+                // If it starts with app launch ("YouTube khol ke search lo-fi"), launch app first and pass followUpGoal!
+                JSONObject launch = device != null ? device.launchAppByVoice(text) : new JSONObject();
+                if (launch.optBoolean("isLaunch", false)) {
+                    launch.put("handled", true);
+                    return launch;
+                }
+                return out.put("handled", false).put("needsAgent", true).put("goal", text);
+            }
+
+            // 2. Global Navigation Actions (require live AccessibilityService)
+            String globalCmd = null;
+            String globalLabel = "";
+            if (q.matches("^(go\\s+)?back$|^(peeche|piche|wapas)(\\s+(jao|karo|chalo))?$|^वापस(\\s*जाओ)?$|^पीछे(\\s*जाओ)?$")) {
+                globalCmd = "back"; globalLabel = "Back";
+            } else if (q.matches("^(go\\s+)?home(\\s+screen)?$|^होम(\\s*स्क्रीन)?$")) {
+                globalCmd = "home"; globalLabel = "Home";
+            } else if (q.matches("^(open\\s+)?(recents?|recent\\s+apps?)$|^रीसेंट$")) {
+                globalCmd = "recents"; globalLabel = "Recents";
+            } else if (q.matches("^(open|show|pull)\\s+notifications?$|^notification\\s+(shade|panel|kholo)$")) {
+                globalCmd = "notifications"; globalLabel = "Notifications";
+            } else if (q.matches("^(open\\s+)?quick\\s+settings$")) {
+                globalCmd = "quick_settings"; globalLabel = "Quick Settings";
+            } else if (q.matches("^(take\\s+(a\\s+)?)?screenshot(\\s+lo|\\s+le\\s+lo)?$|^स्क्रीनशॉट(\\s*लो)?$")) {
+                globalCmd = "screenshot"; globalLabel = "Screenshot";
+            }
+
+            if (globalCmd != null) {
+                TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+                if (acc == null) {
+                    return out.put("handled", true).put("ok", false).put("action", globalCmd)
+                            .put("spoken", "Accessibility screen control live connected nahi hai. Control tab se enable karo.")
+                            .put("reason", "AccessibilityService live instance not connected");
+                }
+                TalimAccessibilityService.ActionResult r = acc.performGlobalDetailed(globalCmd);
+                return out.put("handled", true).put("ok", r.ok).put("action", globalCmd)
+                        .put("method", r.method).put("reason", r.reason)
+                        .put("spoken", r.ok ? (globalLabel + " kar diya.") : ("Action fail: " + r.reason));
+            }
+
+            // 3. Scroll Actions (explicit direction before fallback!)
+            String scrollDir = null;
+            if (q.matches(".*(scroll\\s+up|upar\\s+scroll|scroll\\s+upar|upar\\s+(karo|jao)|ऊपर\\s*(स्क्रॉल|जाओ|करो)).*")) {
+                scrollDir = "up";
+            } else if (q.matches(".*(scroll\\s+down|neeche\\s+scroll|niche\\s+scroll|scroll\\s+(neeche|niche)|(neeche|niche)\\s+(karo|jao)|नीचे\\s*(स्क्रॉल|जाओ|करो)).*")) {
+                scrollDir = "down";
+            } else if (q.matches(".*(scroll\\s+left|left\\s+scroll).*")) {
+                scrollDir = "left";
+            } else if (q.matches(".*(scroll\\s+right|right\\s+scroll).*")) {
+                scrollDir = "right";
+            }
+            if (scrollDir != null) {
+                TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+                if (acc == null) {
+                    return out.put("handled", true).put("ok", false).put("action", "scroll_" + scrollDir)
+                            .put("spoken", "Scroll ke liye Accessibility screen control live on karo.")
+                            .put("reason", "AccessibilityService live instance not connected");
+                }
+                TalimAccessibilityService.ActionResult r = acc.scrollNodeOrGestureDetailed(scrollDir);
+                return out.put("handled", true).put("ok", r.ok).put("action", "scroll_" + scrollDir)
+                        .put("method", r.method).put("reason", r.reason)
+                        .put("spoken", r.ok ? ("Screen " + scrollDir + " scroll kar di.") : ("Scroll fail: " + r.reason));
+            }
+
+            // 4. Direct Text Input ("type hello", "likho namaste", "hello type karo")
+            String typePayload = extractTypePayload(text);
+            if (typePayload != null && !typePayload.isEmpty()) {
+                TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+                if (acc == null) {
+                    return out.put("handled", true).put("ok", false).put("action", "type")
+                            .put("spoken", "Type karne ke liye Accessibility screen control on karo.")
+                            .put("reason", "AccessibilityService live instance not connected");
+                }
+                TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
+                if (snap.sensitive) {
+                    return out.put("handled", true).put("ok", false).put("action", "type")
+                            .put("sensitiveBlocked", true).put("reason", snap.sensitiveReason)
+                            .put("spoken", "Safety guard: OTP ya password screen par auto-typing paused hai.");
+                }
+                TalimAccessibilityService.ActionResult r = acc.typeIntoFocusedDetailed(typePayload);
+                return out.put("handled", true).put("ok", r.ok).put("action", "type")
+                        .put("method", r.method).put("reason", r.reason).put("sensitiveBlocked", r.sensitiveBlocked)
+                        .put("spoken", r.ok ? ("Typed: " + typePayload) : (r.sensitiveBlocked ? "Safety guard: " + r.reason : "Type fail: " + r.reason));
+            }
+
+            // 5. Direct Tap / Long-Press by Text or Content Description ("tap Search", "click Settings", "Settings dabao")
+            boolean isLong = q.startsWith("long press ") || q.startsWith("long click ") || q.contains("long press ");
+            String tapTarget = extractTapTarget(text);
+            if (tapTarget != null && !tapTarget.isEmpty()) {
+                TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+                if (acc == null) {
+                    return out.put("handled", true).put("ok", false).put("action", isLong ? "long_click_text" : "click_text")
+                            .put("spoken", "Tap karne ke liye Accessibility screen control on karo.")
+                            .put("reason", "AccessibilityService live instance not connected");
+                }
+                TalimAccessibilityService.ActionResult r = isLong
+                        ? acc.longClickNodeByTextDetailed(tapTarget)
+                        : acc.clickNodeByTextDetailed(tapTarget);
+                return out.put("handled", true).put("ok", r.ok)
+                        .put("action", isLong ? "long_click_text" : "click_text")
+                        .put("method", r.method).put("reason", r.reason).put("sensitiveBlocked", r.sensitiveBlocked)
+                        .put("spoken", r.ok ? ((isLong ? "Long pressed " : "Tapped ") + tapTarget + ".") : (r.sensitiveBlocked ? "Safety guard: " + r.reason : "Tap fail: " + r.reason));
+            }
+
+            // 6. Voice / Chat App Launch (Hindi / Devanagari / Hinglish / English + fuzzy match)
+            if (device != null) {
+                JSONObject launch = device.launchAppByVoice(text);
+                if (launch.optBoolean("isLaunch", false)) {
+                    launch.put("handled", true);
+                    return launch;
+                }
+            }
+
+            return out.put("handled", false);
+        } catch (Throwable t) {
+            try { return out.put("handled", false).put("error", t.getMessage()); } catch (Exception ignored) { return out; }
+        }
+    }
+
+    private static String extractTypePayload(String raw) {
+        String s = raw.trim();
+        java.util.regex.Matcher m1 = java.util.regex.Pattern.compile(
+                "^(?:please\\s+)?(?:type|likho|likh\\s+do|enter\\s+text)\\s+[\"']?(.+?)[\"']?$",
+                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE
+        ).matcher(s);
+        if (m1.matches()) return m1.group(1).trim();
+
+        java.util.regex.Matcher m2 = java.util.regex.Pattern.compile(
+                "^[\"']?(.+?)[\"']?\\s+(?:type\\s+karo|likh\\s+do|likho)$",
+                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE
+        ).matcher(s);
+        if (m2.matches()) return m2.group(1).trim();
+        return null;
+    }
+
+    private static String extractTapTarget(String raw) {
+        String s = raw.trim().replaceAll("[.!?।]+$", "");
+        java.util.regex.Matcher m1 = java.util.regex.Pattern.compile(
+                "^(?:please\\s+)?(?:long\\s+press|long\\s+click|tap|click|press|hit|dabao)\\s+(?:on\\s+|par\\s+)?(?:the\\s+)?[\"']?(.+?)[\"']?(?:\\s+button|\\s+option|\\s+icon)?$",
+                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE
+        ).matcher(s);
+        if (m1.matches()) return m1.group(1).trim();
+
+        java.util.regex.Matcher m2 = java.util.regex.Pattern.compile(
+                "^[\"']?(.+?)[\"']?\\s+(?:par|pe|ko)?\\s*(?:tap\\s+karo|click\\s+karo|press\\s+karo|dabao|daba\\s+do|दबाओ|क्लिक\\s+करो|टैप\\s+करो)$",
+                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE
+        ).matcher(s);
+        if (m2.matches()) return m2.group(1).trim();
+        return null;
+    }
+
     public void runGoalAsync(String goal, boolean useVision, AgentCallback callback) {
         if (goal == null || goal.trim().isEmpty()) {
             if (callback != null) callback.onFinished(false, "Goal khali hai.");

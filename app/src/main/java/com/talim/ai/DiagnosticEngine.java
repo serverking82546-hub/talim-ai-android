@@ -215,14 +215,23 @@ public class DiagnosticEngine {
             report.put("voice", voiceStatus);
 
             String ttsState = voiceStatus.optString("ttsState", "INITIALIZING");
+            String ttsErr = voiceStatus.optString("ttsLastError", "");
             if (ttsState.equals("FAILED") || ttsState.equals("UNSUPPORTED")) {
                 addIssue(issues, "Voice/TTS", "TTS_" + ttsState, ttsState,
-                        "Native Android TextToSpeech unavailable — check device TTS settings.",
+                        (ttsErr.isEmpty() ? "Native Android TextToSpeech unavailable" : ttsErr) + " — check device TTS settings.",
                         "error", "open_tts_settings", "TTS Settings");
             } else if (ttsState.equals("READY") && voiceStatus.optInt("hiVoiceCount", 0) == 0) {
                 addIssue(issues, "Voice/TTS", "TTS_NO_HINDI", "Missing Voice",
                         "Hindi (hi-IN) TTS voice missing — Google TTS voices install karo.",
                         "warning", "install_tts_data", "Install Voices");
+            } else if (!ttsErr.isEmpty()) {
+                addIssue(issues, "Voice/TTS", "TTS_ERROR", "Warning",
+                        ttsErr, "warning", "open_tts_settings", "TTS Settings");
+            }
+            if (voiceStatus.optBoolean("volumeZero", false)) {
+                addIssue(issues, "Volume", "MEDIA_VOLUME_ZERO", "Muted (0)",
+                        "Phone media volume 0 par hai — replies sunne ke liye volume badhao.",
+                        "warning", "open_tts_settings", "Audio");
             }
 
             JSONObject male = packs.optJSONObject("indian_male");

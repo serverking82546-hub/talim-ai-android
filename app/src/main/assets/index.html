@@ -1354,7 +1354,10 @@
 
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; flex-shrink:0;">
         <span style="font-size:11px; color:var(--text-secondary);">Real-time weather, news, scores &amp; prices</span>
-        <div style="display:flex; gap:6px;">
+        <div style="display:flex; gap:5px; flex-wrap:wrap; justify-content:flex-end;">
+          <button class="badge-pill" id="chat-mute-btn" style="cursor:pointer; color:var(--text-primary);" onclick="toggleVoiceMute()" title="Mute/Unmute auto-speak">🔊</button>
+          <button class="badge-pill" id="chat-pause-btn" style="cursor:pointer; color:var(--text-primary);" onclick="toggleVoicePause()" title="Pause/Resume speech">⏸️</button>
+          <button class="badge-pill" style="cursor:pointer; color:var(--text-primary);" onclick="stopSpeaking()" title="Stop speaking">⏹️</button>
           <button class="badge-pill" style="cursor:pointer; color:var(--text-primary);" onclick="askCameraVisionUI()">📷 See</button>
           <button class="badge-pill" id="live-web-btn" style="cursor:pointer; color:var(--text-primary);" onclick="cycleWebGroundingMode()">🌐 Live Web: Auto</button>
         </div>
@@ -2760,19 +2763,42 @@
     let nativeMuted = false;
     let nativePlaybackState = "idle";
 
+    let _lastVolWarnMs = 0;
+
+    function syncPlaybackButtonsUI() {
+      const muteBtn = document.getElementById("voice-mute-btn");
+      const chatMute = document.getElementById("chat-mute-btn");
+      const pauseBtn = document.getElementById("voice-pause-btn");
+      const chatPause = document.getElementById("chat-pause-btn");
+      const vStatus = document.getElementById("voice-status");
+      if (muteBtn) muteBtn.textContent = nativeMuted ? "🔇 Muted" : "🔊 Unmuted";
+      if (chatMute) chatMute.textContent = nativeMuted ? "🔇" : "🔊";
+      const isPaused = nativePlaybackState === "paused";
+      if (pauseBtn) pauseBtn.textContent = isPaused ? "▶️ Resume" : "⏸️ Pause";
+      if (chatPause) chatPause.textContent = isPaused ? "▶️" : "⏸️";
+      if (vStatus && !isListening) {
+        if (nativeMuted) vStatus.textContent = "Muted — tap Unmuted to hear replies";
+        else if (isPaused) vStatus.textContent = "Speech paused";
+        else if (isSpeakingNow) vStatus.textContent = "🔊 Speaking (" + voiceGender + ")...";
+      }
+    }
+
     window.onNativePlaybackState = function(st) {
       if (!st) return;
       nativeMuted = !!st.muted;
       nativePlaybackState = st.playbackState || "idle";
       isSpeakingNow = !!st.speaking;
-      const muteBtn = document.getElementById("voice-mute-btn");
-      const pauseBtn = document.getElementById("voice-pause-btn");
-      if (muteBtn) muteBtn.textContent = nativeMuted ? "🔇 Muted" : "🔊 Unmuted";
-      if (pauseBtn) pauseBtn.textContent = nativePlaybackState === "paused" ? "▶️ Resume" : "⏸️ Pause";
+      syncPlaybackButtonsUI();
+      if (st.volumeZero && nativePlaybackState === "playing" && (Date.now() - _lastVolWarnMs > 10000)) {
+        _lastVolWarnMs = Date.now();
+        showToast("🔇 Phone media volume is 0 — raise volume to hear Talim AI!");
+      }
       if (nativePlaybackState === "fallback_web_tts" && window._lastSpokenForFallback) {
         const fb = window._lastSpokenForFallback;
         window._lastSpokenForFallback = "";
         speakViaWebView(fb);
+      } else if (nativePlaybackState === "playing") {
+        window._lastSpokenForFallback = "";
       }
       if (st.ttsState || st.pack) {
         updateVoicePackUI(st);
@@ -2784,8 +2810,10 @@
       if (window.AndroidBridge && window.AndroidBridge.setVoiceMuted) {
         window.AndroidBridge.setVoiceMuted(nativeMuted);
       }
-      const muteBtn = document.getElementById("voice-mute-btn");
-      if (muteBtn) muteBtn.textContent = nativeMuted ? "🔇 Muted" : "🔊 Unmuted";
+      if (nativeMuted && window.speechSynthesis) {
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+      }
+      syncPlaybackButtonsUI();
       showToast(nativeMuted ? "Voice muted" : "Voice unmuted");
     }
 
@@ -2800,13 +2828,14 @@
     }
 
     function speakText(text) {
-      if (nativeMuted) return;
+      const clean = String(text || "").trim();
+      if (!clean || nativeMuted) return;
       if (window.AndroidBridge && window.AndroidBridge.speakNative) {
-        window._lastSpokenForFallback = String(text || "");
-        window.AndroidBridge.speakNative(String(text || ""));
+        window._lastSpokenForFallback = clean;
+        window.AndroidBridge.speakNative(clean);
         return;
       }
-      speakViaWebView(text);
+      speakViaWebView(clean);
     }
 
     function speakViaWebView(text) {
@@ -2875,28 +2904,36 @@
         return;
       }
 
-      // Zero-tap native voice app launch (Hindi / Devanagari / Hinglish / English + fuzzy PackageManager match)
-      if (isNativeBridgeLive() && window.AndroidBridge.launchAppByVoiceJson) {
+      // Unified Read -> Act direct screen control & instant voice app launch (live Accessibility node actions!)
+      if (isNativeBridgeLive() && window.AndroidBridge.tryDirectScreenActionJson) {
         try {
-          const lr = JSON.parse(window.AndroidBridge.launchAppByVoiceJson(text));
-          if (lr.isLaunch) {
-            if (lr.ok && lr.followUpGoal) {
+          const dr = JSON.parse(window.AndroidBridge.tryDirectScreenActionJson(text));
+          if (dr.handled) {
+            if (dr.ok && dr.followUpGoal) {
               setTimeout(() => {
-                document.getElementById("agent-goal-input").value = lr.followUpGoal;
+                document.getElementById("agent-goal-input").value = dr.followUpGoal;
                 runScreenAgentGoal();
               }, 1300);
             }
-            return replyVoice(lr.spoken || (lr.ok ? "Opening app." : (lr.error || "App not installed.")));
+            const msg = dr.spoken || (dr.ok ? "Done." : (dr.reason || dr.error || "Action blocked."));
+            showToast((dr.ok ? "✓ " : "⚠️ ") + msg);
+            return replyVoice(msg);
+          }
+          if (dr.needsAgent) {
+            document.getElementById("agent-goal-input").value = dr.goal || text;
+            runScreenAgentGoal();
+            return replyVoice("Screen par kar raha hoon: " + (dr.goal || text));
           }
         } catch (e) {}
       }
 
-      // Instant device/screen voice commands
+      // Instant device/screen voice commands (browser & fallback)
       if (q.includes("youtube") && q.includes("khol")) { runDeviceAction("open_youtube"); return replyVoice("YouTube khol raha hoon."); }
       if (q.includes("whatsapp") && q.includes("khol")) { runDeviceAction("open_whatsapp"); return replyVoice("WhatsApp khol raha hoon."); }
       if (q.includes("camera") && (q.includes("khol") || q.includes("chala"))) { runDeviceAction("open_camera"); return replyVoice("Camera khol raha hoon."); }
       if (q.includes("flashlight") || q.includes("torch")) { runDeviceAction("toggle_torch"); return replyVoice("Flashlight toggle kar raha hoon."); }
-      if (q.includes("scroll")) { runDeviceAction("scroll_down"); return replyVoice("Screen scroll kar di."); }
+      if (q.includes("scroll up") || q.includes("upar scroll")) { runDeviceAction("scroll_up"); return replyVoice("Screen upar scroll kar di."); }
+      if (q.includes("scroll")) { runDeviceAction("scroll_down"); return replyVoice("Screen neeche scroll kar di."); }
       if (q.includes("theme ocean") || q.includes("blue theme")) { applyTheme("ocean"); return replyVoice("Ocean theme laga di hai."); }
       if (q.includes("theme green") || q.includes("emerald")) { applyTheme("emerald"); return replyVoice("Emerald theme laga di hai."); }
       if (q.includes("theme light")) { applyTheme("light-frost"); return replyVoice("Light Frost theme laga di hai."); }
@@ -3055,11 +3092,48 @@
       addHistory(text);
       saveLocalState();
 
+      // Route screen control / app launch commands directly via Read -> Act (no manual Read tap needed!)
+      if (isNativeBridgeLive() && window.AndroidBridge.tryDirectScreenActionJson) {
+        try {
+          const dr = JSON.parse(window.AndroidBridge.tryDirectScreenActionJson(text));
+          if (dr.handled) {
+            const msg = dr.spoken || (dr.ok ? "Done." : (dr.reason || dr.error || "Action blocked."));
+            state.messages.push({
+              role: "ai",
+              text: (dr.ok ? "✅ " : "⚠️ ") + msg,
+              meta: [dr.action || "action", dr.method || (dr.sensitiveBlocked ? "guard" : "")].filter(Boolean).join(" · ")
+            });
+            saveLocalState();
+            renderChat();
+            scheduleLocalAndDriveBackup("chat_action");
+            speakText(msg);
+            if (dr.ok && dr.followUpGoal) {
+              setTimeout(() => {
+                document.getElementById("agent-goal-input").value = dr.followUpGoal;
+                runScreenAgentGoal();
+              }, 1300);
+            }
+            return;
+          }
+          if (dr.needsAgent) {
+            const goal = dr.goal || text;
+            const msg = "Screen agent chala raha hoon: " + goal;
+            state.messages.push({ role: "ai", text: "🤖 " + msg, meta: "Read → Act Agent" });
+            saveLocalState();
+            renderChat();
+            document.getElementById("agent-goal-input").value = goal;
+            runScreenAgentGoal();
+            speakText(msg);
+            return;
+          }
+        } catch (e) {}
+      }
+
       const aiMsg = { role: "ai", text: "⚡ Thinking...", _streaming: true };
       state.messages.push(aiMsg);
       renderChat();
 
-      const includeScreen = /(screen|kya dikh|read screen|is page|this screen)/i.test(text);
+      const includeScreen = /\b(screen|kya dikh|read screen|is page|this screen|screen pe|screen par)\b/i.test(text);
       const res = await askTalimAI(text, (partial) => {
         aiMsg.text = partial;
         renderChat();
@@ -3074,6 +3148,11 @@
       saveLocalState();
       renderChat();
       scheduleLocalAndDriveBackup("chat");
+
+      // Always speak completed AI replies out loud unless explicitly muted!
+      if (!nativeMuted && aiMsg.text) {
+        speakText(aiMsg.text);
+      }
     }
 
     function useHistoryItem(idx) {
@@ -3431,6 +3510,7 @@
       } else if (ev.type === "done") {
         if (badge) badge.textContent = ev.ok ? "Done ✓" : "Stopped";
         showToast(ev.summary || "Agent finished");
+        if (ev.summary) speakText(ev.summary);
         if (log) {
           const item = document.createElement("div");
           item.className = "memory-item";
@@ -3651,7 +3731,11 @@
       const topDetail = document.getElementById("voice-pack-detail");
       if (topBadge) topBadge.textContent = (activeId === "indian_female" ? "Female" : "Male") + " · " + (packs.status || "Missing");
       if (topDetail && voiceStatus.ttsState) {
-        topDetail.textContent = `Android TTS: ${voiceStatus.ttsState} (hi:${voiceStatus.hiVoiceCount ?? 0}, en:${voiceStatus.enVoiceCount ?? 0}) · Stored in files/voices/`;
+        const volInfo = (typeof voiceStatus.mediaVolume === "number" && voiceStatus.mediaVolume >= 0)
+          ? ` · Vol ${voiceStatus.mediaVolume}/${voiceStatus.mediaMaxVolume}`
+          : "";
+        const errInfo = voiceStatus.ttsLastError ? ` · ⚠️ ${voiceStatus.ttsLastError}` : "";
+        topDetail.textContent = `Android TTS: ${voiceStatus.ttsState} (hi:${voiceStatus.hiVoiceCount ?? 0}, en:${voiceStatus.enVoiceCount ?? 0})${volInfo}${errInfo}`;
       }
       ["indian_male", "indian_female"].forEach(id => {
         const p = packs[id];

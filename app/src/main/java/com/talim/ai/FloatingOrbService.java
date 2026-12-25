@@ -132,9 +132,10 @@ public class FloatingOrbService extends Service {
         PendingIntent pausePi = serviceActionPi(ACTION_TOGGLE_PAUSE, 2);
         PendingIntent stopPi = serviceActionPi(ACTION_STOP_PLAYBACK, 3);
 
+        boolean volZero = voiceState != null && voiceState.optBoolean("volumeZero", false);
         String subtitle = "muted".equals(pb) ? "Muted — tap Unmute to speak"
                 : ("paused".equals(pb) ? "Speech paused"
-                : ("playing".equals(pb) ? "Speaking (" + voiceState.optString("activeSource", "tts") + ")"
+                : ("playing".equals(pb) ? (volZero ? "Speaking (volume is 0!)" : "Speaking (" + voiceState.optString("activeSource", "tts") + ")")
                 : "Floating orb ready for voice & screen control"));
 
         return new Notification.Builder(this, TalimApp.CHANNEL_ORB)
@@ -456,37 +457,14 @@ public class FloatingOrbService extends Service {
             voice.speak("Flashlight toggle kar di.");
             return;
         }
-        if (q.contains("home") && q.length() < 18) {
-            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
-            String msg = acc != null && acc.performGlobal("home") ? "Home" : "Accessibility live connected nahi hai";
-            showStatus(msg); return;
-        }
-        if (q.contains("back") && q.length() < 18) {
-            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
-            String msg = acc != null && acc.performGlobal("back") ? "Back" : "Accessibility live connected nahi hai";
-            showStatus(msg); return;
-        }
-        if (q.contains("recents") && q.length() < 20) {
-            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
-            showStatus(acc != null && acc.performGlobal("recents") ? "Recents" : "Accessibility OFF"); return;
-        }
-        if (q.contains("scroll down") || q.contains("neeche scroll")) {
-            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
-            showStatus(acc != null ? acc.scrollNodeOrGestureDetailed("down").reason : "Accessibility OFF"); return;
-        }
-        if (q.contains("scroll up") || q.contains("upar scroll")) {
-            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
-            showStatus(acc != null ? acc.scrollNodeOrGestureDetailed("up").reason : "Accessibility OFF"); return;
-        }
-
-        // Instant zero-tap voice app launch (e.g. "YouTube kholo", "WhatsApp open karo", "Camera chalao")
-        JSONObject launch = device.launchAppByVoice(text);
-        if (launch.optBoolean("isLaunch", false)) {
-            boolean ok = launch.optBoolean("ok", false);
-            String spoken = launch.optString("spoken", ok ? "Opening app..." : launch.optString("error", "App not found."));
-            showStatus(ok ? spoken : launch.optString("error", spoken));
+        // Unified Read -> Act direct screen control & instant voice app launch (always speaks confirmation/error!)
+        JSONObject direct = ScreenAgentController.tryDirectAction(device, text);
+        if (direct.optBoolean("handled", false)) {
+            boolean ok = direct.optBoolean("ok", false);
+            String spoken = direct.optString("spoken", ok ? "Done." : direct.optString("reason", direct.optString("error", "Action blocked.")));
+            showStatus(ok ? spoken : direct.optString("reason", direct.optString("error", spoken)));
             voice.speak(spoken);
-            String followUp = launch.optString("followUpGoal", "").trim();
+            String followUp = direct.optString("followUpGoal", "").trim();
             if (ok && !followUp.isEmpty()) {
                 mainHandler.postDelayed(() -> agent.runGoalAsync(followUp, false, new ScreenAgentController.AgentCallback() {
                     @Override public void onStep(int step, String action, String message, long latencyMs) {
@@ -500,10 +478,11 @@ public class FloatingOrbService extends Service {
             }
             return;
         }
-
-        // Multi-step screen task
-        if (q.contains("tap ") || q.contains("click ") || q.contains("search ") || q.contains("type ") || q.contains("likh") || q.contains("bhejo")) {
-            agent.runGoalAsync(text, false, new ScreenAgentController.AgentCallback() {
+        if (direct.optBoolean("needsAgent", false)) {
+            String goal = direct.optString("goal", text);
+            showStatus("Running: " + goal);
+            voice.speak("Screen par kar raha hoon: " + goal);
+            agent.runGoalAsync(goal, false, new ScreenAgentController.AgentCallback() {
                 @Override public void onStep(int step, String action, String message, long latencyMs) {
                     showStatus("Step " + step + ": " + message + " (" + latencyMs + "ms)");
                 }

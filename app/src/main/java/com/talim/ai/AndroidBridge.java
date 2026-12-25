@@ -71,7 +71,7 @@ public class AndroidBridge {
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.4.1").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.4.2").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
@@ -399,6 +399,14 @@ public class AndroidBridge {
             if (acc == null) return errJson("Accessibility Service live connected nahi hai.");
             return acc.captureScreenSnapshot().toJson().put("ok", true).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String tryDirectScreenActionJson(String naturalCommand) {
+        try {
+            return ScreenAgentController.tryDirectAction(device, naturalCommand).toString();
+        } catch (Throwable t) {
+            return errJson(t.getMessage());
+        }
     }
 
     @JavascriptInterface public String performScreenActionJson(String actionJson) {
