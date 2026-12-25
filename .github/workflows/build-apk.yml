@@ -39,15 +39,13 @@ jobs:
           fi
           ls -la "$SDK/platforms/android-35/android.jar" "$SDK/build-tools/35.0.0/aapt2"
 
-      - name: Write optional Supabase defaults into local.properties
+      - name: Write optional Google OAuth Client ID into local.properties
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           touch local.properties
-          if [ -n "$SUPABASE_URL" ]; then echo "SUPABASE_URL=$SUPABASE_URL" >> local.properties; fi
-          if [ -n "$SUPABASE_ANON_KEY" ]; then echo "SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY" >> local.properties; fi
+          if [ -n "$GOOGLE_OAUTH_CLIENT_ID" ]; then echo "GOOGLE_OAUTH_CLIENT_ID=$GOOGLE_OAUTH_CLIENT_ID" >> local.properties; fi
           if [ -n "$GEMINI_API_KEY" ]; then echo "GEMINI_API_KEY=$GEMINI_API_KEY" >> local.properties; fi
 
       - name: Build signed APK (zero external dependency direct SDK build)
@@ -85,6 +83,6 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" dist/talim-ai.apk --clobber
           else
             gh release create "$GITHUB_REF_NAME" dist/talim-ai.apk \
-              --title "Talim AI $GITHUB_REF_NAME — Full Screen Control & Gemini Streaming APK" \
-              --notes "Download **talim-ai.apk** below and install on Android 8.0+ (API 26+). See README.md for Supabase setup and Android 13/14+ Restricted Settings instructions."
+              --title "Talim AI $GITHUB_REF_NAME — Local-First, Google Drive Backup & Gemini APK" \
+              --notes "Download **talim-ai.apk** below and install on Android 8.0+ (API 26+). Uses your Gemini API key only (zero Supabase setup). See README.md for optional Google Drive appDataFolder OAuth setup and Android 13/14+ Restricted Settings instructions."
           fi

@@ -15,10 +15,10 @@ import java.util.Locale;
 import javax.net.ssl.HttpsURLConnection;
 
 /**
- * Live-only Self-Scan & Auto-Repair Diagnostic Engine (API-Key-Only mode!):
- * - Google/Gemini API key is the ONLY required credential (Supabase is strictly optional —
- *   NEVER flags "Supabase missing" when unconfigured!).
- * - Audits: API key (+ Alza/AIza typo + live check), Terms & Permissions consent,
+ * Live-only Self-Scan & Auto-Repair Diagnostic Engine (Local-First + Google Drive Backup):
+ * - Google/Gemini API key is the ONLY required credential (zero Supabase prompts or warnings!).
+ * - Reports real Google Drive appDataFolder backup status: Drive Connected | Local Only | Offline | Sync Error.
+ * - Audits: API key (+ Alza/AIza typo + live check), Terms & Permissions consent, Backup/Sync,
  *   Microphone, Camera, TTS engine + Indian Male/Female voice packs, Overlay/Orb,
  *   and live AccessibilityService instance (Screen Reading vs Screen Control separately).
  */
@@ -26,20 +26,20 @@ public class DiagnosticEngine {
 
     private final SecurePrefs prefs;
     private final DeviceController device;
-    private final SupabaseSyncClient supabase;
+    private final DriveBackupManager drive;
     private final VoiceController voice;
     private final VoicePackManager voicePack;
 
     public DiagnosticEngine(
             SecurePrefs prefs,
             DeviceController device,
-            SupabaseSyncClient supabase,
+            DriveBackupManager drive,
             VoiceController voice,
             VoicePackManager voicePack
     ) {
         this.prefs = prefs;
         this.device = device;
-        this.supabase = supabase;
+        this.drive = drive;
         this.voice = voice;
         this.voicePack = voicePack;
     }
@@ -134,19 +134,20 @@ public class DiagnosticEngine {
                         "warning", "open_disclosure", "Review & Accept");
             }
 
-            // 3. Optional Supabase — ONLY check if user actually configured URL or key!
-            if (supabase.isConfigured()) {
-                JSONObject sbRes = supabase.testConnection(verifyNetwork);
-                sbRes.put("pendingCount", supabase.getPendingQueue().length());
-                report.put("supabase", sbRes);
-                if (!sbRes.optBoolean("valid", false)) {
-                    addIssue(issues, "Cloud Sync (Opt)", "SUPABASE_" + sbRes.optString("status").toUpperCase(Locale.ROOT).replace(' ', '_'),
-                            sbRes.optString("status"), sbRes.optString("detail"),
-                            "info", "open_supabase_vault", "Configure");
-                }
-            } else {
-                report.put("supabase", new JSONObject().put("status", "Optional / Off").put("valid", true)
-                        .put("detail", "Local-only API key mode active (cloud sync optional).").put("pendingCount", 0));
+            // 3. Local-First & Google Drive appDataFolder Backup (never shows Supabase warnings!)
+            JSONObject backupStatus = (verifyNetwork && drive.isSignedIn())
+                    ? drive.testDriveConnection()
+                    : drive.getStatusJson();
+            report.put("backup", backupStatus);
+            String bState = backupStatus.optString("status", "Local Only");
+            if ("Sync Error".equals(bState)) {
+                addIssue(issues, "Backup", "DRIVE_SYNC_ERROR", "Sync Error",
+                        backupStatus.optString("lastError", "Google Drive backup sync error — retry or reconnect."),
+                        "warning", "open_backup_settings", "Fix Sync");
+            } else if ("Offline".equals(bState)) {
+                addIssue(issues, "Backup", "DRIVE_OFFLINE", "Offline",
+                        "Offline — all chats & memories saved locally; will sync when online.",
+                        "info", "open_backup_settings", "Backup");
             }
 
             // 4. Permissions & Live Services

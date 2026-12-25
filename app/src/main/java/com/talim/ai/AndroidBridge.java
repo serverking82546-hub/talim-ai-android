@@ -10,14 +10,15 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Guarded @JavascriptInterface for Talim AI v1.3.0:
- * - API-key-only onboarding + Terms/Permissions disclosure consent
+ * Guarded @JavascriptInterface for Talim AI v1.4.0:
+ * - Local-First storage + Google Sign-In & private Drive appDataFolder backup/restore (OAuth 2.0 PKCE)
+ * - Manual JSON Export/Import via Android SAF
+ * - Onboarding flow: Google Sign-In (optional) -> Terms/Permissions Disclosure -> Gemini API Key only
  * - Gallery avatar photo picker (app-private square crop)
  * - Dual Indian Male / Indian Female downloadable voice packs (cancel/retry/SHA-256)
  * - Single-frame Camera2 vision ("batao tum kya dekh rahe ho") with privacy indicator
  * - "Talim" wake-word & continuous ACTIVE_SESSION control
  * - Real AccessibilityService Read->Act controls & instant voice app launch
- * - Optional Google/Gmail OAuth PKCE cloud sync (never blocking API-key-only users)
  */
 public class AndroidBridge {
     private final MainActivity activity;
@@ -29,14 +30,14 @@ public class AndroidBridge {
     private final VoiceController voice;
     private final VoicePackManager voicePack;
     private final CameraVisionController cameraVision;
-    private final SupabaseSyncClient supabase;
+    private final DriveBackupManager drive;
     private final DiagnosticEngine diagnostics;
 
     public AndroidBridge(
             MainActivity activity, WebView webView, SecurePrefs prefs, DeviceController device,
             GeminiClient gemini, ScreenAgentController agent, VoiceController voice,
             VoicePackManager voicePack, CameraVisionController cameraVision,
-            SupabaseSyncClient supabase, DiagnosticEngine diagnostics
+            DriveBackupManager drive, DiagnosticEngine diagnostics
     ) {
         this.activity = activity;
         this.webView = webView;
@@ -47,7 +48,7 @@ public class AndroidBridge {
         this.voice = voice;
         this.voicePack = voicePack;
         this.cameraVision = cameraVision;
-        this.supabase = supabase;
+        this.drive = drive;
         this.diagnostics = diagnostics;
     }
 
@@ -70,7 +71,7 @@ public class AndroidBridge {
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.3.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.4.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
@@ -188,104 +189,128 @@ public class AndroidBridge {
     @JavascriptInterface public void requestMicPermission() { activity.requestRuntimePermissions(); }
 
     // -------------------------------------------------------------------------
-    // SECURE CONFIG & OPTIONAL SUPABASE CLOUD SYNC
+    // LOCAL-FIRST STORAGE, GOOGLE DRIVE (appDataFolder) & JSON EXPORT/IMPORT
     // -------------------------------------------------------------------------
 
-    @JavascriptInterface public String syncConfig(String geminiKey, String model, String sbUrl, String sbAnonKey) {
+    @JavascriptInterface public String syncConfig(String geminiKey, String model) {
         try {
-            prefs.putSecret(SecurePrefs.K_GEMINI_KEY, geminiKey);
-            if (model != null && !model.trim().isEmpty()) prefs.putString(SecurePrefs.K_GEMINI_MODEL, model.trim());
-            prefs.putSecret(SecurePrefs.K_SUPABASE_URL, sbUrl);
-            prefs.putSecret(SecurePrefs.K_SUPABASE_ANON_KEY, sbAnonKey);
+            if (geminiKey != null && !geminiKey.trim().isEmpty()) {
+                prefs.putSecret(SecurePrefs.K_GEMINI_KEY, geminiKey.trim());
+            }
+            if (model != null && !model.trim().isEmpty()) {
+                prefs.putString(SecurePrefs.K_GEMINI_MODEL, model.trim());
+            }
             gemini.warmUpAsync();
             return "{\"ok\":true}";
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
-    @JavascriptInterface public String saveSupabaseConfig(String sbUrl, String sbAnonKey) {
+    @JavascriptInterface public String syncConfig(String geminiKey, String model, String ignoredUrl, String ignoredAnonKey) {
+        return syncConfig(geminiKey, model);
+    }
+
+    @JavascriptInterface public String setGoogleOAuthClientId(String clientId) {
         try {
-            prefs.putSecret(SecurePrefs.K_SUPABASE_URL, sbUrl);
-            prefs.putSecret(SecurePrefs.K_SUPABASE_ANON_KEY, sbAnonKey);
-            return SupabaseSyncClient.validateConfigFormat(sbUrl, sbAnonKey).toString();
+            String cid = clientId == null ? "" : clientId.trim();
+            if (!cid.isEmpty() && !cid.endsWith(".apps.googleusercontent.com")) {
+                return new JSONObject().put("ok", true).put("warning", true)
+                        .put("message", "Saved, though Google OAuth Client IDs usually end with .apps.googleusercontent.com").toString();
+            }
+            prefs.putSecret(SecurePrefs.K_GOOGLE_CLIENT_ID, cid);
+            emitJs("onNativeDriveStatus", drive.getStatusJson().toString());
+            return new JSONObject().put("ok", true).put("hasClientId", drive.hasOAuthClientId())
+                    .put("drive", drive.getStatusJson()).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
-    @JavascriptInterface public String getSupabaseConfigJson() {
+    @JavascriptInterface public String startGoogleDriveSignIn() {
         try {
-            return new JSONObject().put("url", prefs.getSupabaseUrl())
-                    .put("hasAnonKey", !prefs.getSupabaseAnonKey().isEmpty())
-                    .put("hasSession", supabase.isConfiguredWithSession())
-                    .put("email", prefs.getString(SecurePrefs.K_SUPABASE_USER_EMAIL, ""))
-                    .put("pendingCount", supabase.getPendingQueue().length()).toString();
-        } catch (Throwable t) { return errJson(t.getMessage()); }
-    }
-
-    @JavascriptInterface public String getAuthSessionJson() {
-        try { return supabase.getSessionStatusJson().toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
-    }
-
-    @JavascriptInterface public String startGoogleSignIn() {
-        try {
-            JSONObject res = supabase.buildGoogleOAuthUrl();
+            JSONObject res = drive.buildGoogleAuthUrl();
             if (!res.optBoolean("ok", false)) return res.toString();
-            if (!device.openUrlInBrowser(res.optString("authUrl"))) return errJson("Could not open browser.");
+            if (!device.openUrlInBrowser(res.optString("authUrl"))) {
+                return errJson("Could not open browser for Google Sign-In.");
+            }
             return new JSONObject().put("ok", true).put("redirectUri", res.optString("redirectUri")).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
-    @JavascriptInterface public void refreshSupabaseSessionAsync() {
-        new Thread(() -> {
-            try { emitJs("onNativeAuthEvent", supabase.refreshSessionIfNeeded(false).toString()); }
-            catch (Throwable t) { emitJs("onNativeAuthEvent", errJson(t.getMessage())); }
-        }, "TalimAuthRefresh").start();
+    @JavascriptInterface public String getDriveBackupStatusJson() {
+        try { return drive.getStatusJson().toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
-    @JavascriptInterface public void restoreCloudDataAsync() {
+    @JavascriptInterface public void testDriveConnectionAsync() {
         new Thread(() -> {
-            try { supabase.flushPendingQueue(); emitJs("onNativeCloudRestored", supabase.restoreAllFromCloud().toString()); }
-            catch (Throwable t) { emitJs("onNativeCloudRestored", errJson(t.getMessage())); }
-        }, "TalimCloudRestore").start();
+            try { emitJs("onNativeDriveStatus", drive.testDriveConnection().toString()); }
+            catch (Throwable t) { emitJs("onNativeDriveStatus", errJson(t.getMessage())); }
+        }, "TalimDriveTest").start();
     }
 
-    @JavascriptInterface public void signOutSupabaseAsync() {
+    @JavascriptInterface public void signOutGoogleDriveAsync() {
         new Thread(() -> {
-            try { emitJs("onNativeAuthEvent", new JSONObject().put("ok", true).put("signedOut", true).put("session", supabase.signOut()).toString()); }
-            catch (Throwable t) { emitJs("onNativeAuthEvent", errJson(t.getMessage())); }
-        }, "TalimAuthLogout").start();
+            try {
+                JSONObject status = drive.signOut();
+                emitJs("onNativeGoogleAuthEvent", new JSONObject().put("ok", true).put("signedOut", true).put("drive", status).toString());
+            } catch (Throwable t) {
+                emitJs("onNativeGoogleAuthEvent", errJson(t.getMessage()));
+            }
+        }, "TalimGoogleSignOut").start();
     }
 
-    @JavascriptInterface public void syncSupabaseSessionFull(String at, String rt, long exp, String uid, String email) {
-        supabase.saveSessionFromWeb(at, rt, exp, uid, email);
-        if (at != null && !at.isEmpty()) flushSupabaseQueueAsync();
+    @JavascriptInterface public String saveLocalBackupSnapshot(String jsonPayload) {
+        try {
+            boolean ok = drive.saveLocalSnapshot(jsonPayload);
+            return new JSONObject().put("ok", ok).put("drive", drive.getStatusJson()).toString();
+        } catch (Throwable t) { return errJson(t.getMessage()); }
     }
-    @JavascriptInterface public void syncSupabaseSession(String at, String uid) {
-        supabase.saveSessionFromWeb(at, "", 0L, uid, null);
-        if (at != null && !at.isEmpty()) flushSupabaseQueueAsync();
+
+    @JavascriptInterface public String readLocalBackupSnapshot() {
+        try { return drive.readLocalSnapshot(); } catch (Throwable t) { return ""; }
     }
-    @JavascriptInterface public void saveProfileCloudAsync(String json) {
-        if (!supabase.isConfigured()) return;
-        try { supabase.saveProfileCloudAsync(new JSONObject(json)); } catch (Throwable ignored) {}
+
+    @JavascriptInterface public String drainOrbLogsJson() {
+        try { return drive.drainOrbLogsJson(); } catch (Throwable t) { return "[]"; }
     }
-    @JavascriptInterface public void saveMemoryCloudAsync(String content) {
-        if (supabase.isConfigured()) supabase.saveMemoryCloudAsync(content);
-    }
-    @JavascriptInterface public void saveHistoryCloudAsync(String prompt, String source) {
-        if (supabase.isConfigured()) supabase.logHistoryAsync(prompt, source == null || source.isEmpty() ? "app" : source);
-    }
-    @JavascriptInterface public void saveMessageCloudAsync(String role, String content, String modelUsed, int latencyMs) {
-        if (supabase.isConfigured()) supabase.saveMessageCloudAsync(role, content, modelUsed, latencyMs);
-    }
-    @JavascriptInterface public void testSupabaseConnectionAsync() {
+
+    @JavascriptInterface public void backupNowToDriveAsync(String jsonPayload) {
         new Thread(() -> {
-            try { emitJs("onNativeSupabaseStatus", supabase.testConnection(true).toString()); }
-            catch (Throwable t) { emitJs("onNativeSupabaseStatus", errJson(t.getMessage())); }
-        }, "TalimSbTest").start();
+            try {
+                JSONObject res = drive.uploadBackupToDrive(jsonPayload);
+                emitJs("onNativeDriveBackupResult", res.toString());
+                emitJs("onNativeDriveStatus", drive.getStatusJson().toString());
+            } catch (Throwable t) {
+                emitJs("onNativeDriveBackupResult", errJson(t.getMessage()));
+            }
+        }, "TalimDriveUpload").start();
     }
-    @JavascriptInterface public void flushSupabaseQueueAsync() {
+
+    @JavascriptInterface public void restoreFromDriveAsync(boolean autoOnlyIfEmpty) {
         new Thread(() -> {
-            try { emitJs("onNativeSupabaseQueue", supabase.flushPendingQueue().toString()); }
-            catch (Throwable t) { emitJs("onNativeSupabaseQueue", errJson(t.getMessage())); }
-        }, "TalimSbFlush").start();
+            try {
+                JSONObject res = drive.restoreBackupFromDrive();
+                res.put("autoOnlyIfEmpty", autoOnlyIfEmpty);
+                res.put("fromLogin", false);
+                emitJs("onNativeDriveRestoreResult", res.toString());
+                emitJs("onNativeDriveStatus", drive.getStatusJson().toString());
+            } catch (Throwable t) {
+                emitJs("onNativeDriveRestoreResult", errJson(t.getMessage()));
+            }
+        }, "TalimDriveRestore").start();
+    }
+
+    @JavascriptInterface public void exportBackupJsonToFile(String jsonPayload) {
+        activity.launchExportBackup(jsonPayload);
+    }
+
+    @JavascriptInterface public void importBackupJsonFromFile() {
+        activity.launchImportBackup();
+    }
+
+    @JavascriptInterface public void markGoogleOnboardDone() {
+        prefs.putBoolean(SecurePrefs.K_ONBOARD_GOOGLE_DONE, true);
+    }
+
+    @JavascriptInterface public boolean isGoogleOnboardDone() {
+        return prefs.getBoolean(SecurePrefs.K_ONBOARD_GOOGLE_DONE, false);
     }
 
     @JavascriptInterface public String getStoredConfigDefaultsJson() {
@@ -294,8 +319,7 @@ public class AndroidBridge {
                     .put("hasGeminiKey", !prefs.getGeminiApiKey().isEmpty())
                     .put("geminiModel", prefs.getGeminiModel())
                     .put("termsAccepted", prefs.getBoolean(SecurePrefs.K_TERMS_ACCEPTED, false))
-                    .put("supabaseUrl", prefs.getSupabaseUrl())
-                    .put("supabaseAnonKey", prefs.getSupabaseAnonKey())
+                    .put("googleOnboardDone", prefs.getBoolean(SecurePrefs.K_ONBOARD_GOOGLE_DONE, false))
                     .put("useVisionScreen", prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true))
                     .put("webGroundingMode", prefs.getString(SecurePrefs.K_WEB_GROUNDING_MODE, "auto"))
                     .put("githubRepo", prefs.getString(SecurePrefs.K_GITHUB_REPO, ""))
@@ -305,8 +329,7 @@ public class AndroidBridge {
                     .put("wakeModeEnabled", voice.isWakeModeEnabled())
                     .put("wakeSessionState", voice.getSessionState())
                     .put("orbRunning", FloatingOrbService.isRunning())
-                    .put("pendingSyncCount", supabase.getPendingQueue().length())
-                    .put("authSession", supabase.getSessionStatusJson())
+                    .put("driveStatus", drive.getStatusJson())
                     .toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
@@ -465,7 +488,7 @@ public class AndroidBridge {
     }
 
     @JavascriptInterface public void startScreenAgent(String goal, boolean useVision) {
-        if (supabase.isConfigured()) supabase.logHistoryAsync(goal, "agent");
+        drive.appendOrbLog(goal, "agent");
         agent.runGoalAsync(goal, useVision, new ScreenAgentController.AgentCallback() {
             @Override public void onStep(int s, String a, String m, long ms) {
                 try { emitJs("onNativeAgentEvent", new JSONObject().put("type", "step").put("step", s).put("action", a).put("message", m).put("latencyMs", ms).toString()); } catch (Exception ignored) {}

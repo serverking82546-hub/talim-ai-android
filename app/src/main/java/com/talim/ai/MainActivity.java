@@ -32,16 +32,19 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Fullscreen hardware-accelerated WebView host for Talim AI v1.3.0:
+ * Fullscreen hardware-accelerated WebView host for Talim AI v1.4.0:
+ * - Local-First storage + Google Sign-In & Drive appDataFolder backup/restore (OAuth 2.0 PKCE)
+ * - Manual JSON Export/Import via Android Storage Access Framework (ACTION_CREATE_DOCUMENT / ACTION_OPEN_DOCUMENT)
  * - Gallery Profile Photo Picker (ACTION_OPEN_DOCUMENT -> square crop -> app-private filesDir/profile/avatar.jpg)
  * - Camera single-frame vision + permanent-denial detection
  * - "Talim" wake-word continuous session listener relayed to WebView
- * - Optional Google/Gmail OAuth PKCE deep-link handler (never required for API-key-only mode!)
  */
 public class MainActivity extends Activity {
     private static final int REQ_RUNTIME_PERMS = 1001;
     private static final int REQ_CAMERA_PERM = 1002;
     private static final int REQ_PICK_AVATAR = 1003;
+    private static final int REQ_EXPORT_BACKUP = 1004;
+    private static final int REQ_IMPORT_BACKUP = 1005;
 
     private WebView webView;
     private SecurePrefs prefs;
@@ -50,11 +53,12 @@ public class MainActivity extends Activity {
     private VoicePackManager voicePack;
     private VoiceController voice;
     private CameraVisionController cameraVision;
-    private SupabaseSyncClient supabase;
+    private DriveBackupManager drive;
     private ScreenAgentController agent;
     private DiagnosticEngine diagnostics;
 
     private Uri pendingOAuthUri;
+    private String pendingExportJson;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -70,9 +74,9 @@ public class MainActivity extends Activity {
         voicePack = new VoicePackManager(this, prefs);
         voice = new VoiceController(this, prefs, voicePack);
         cameraVision = new CameraVisionController(this);
-        supabase = new SupabaseSyncClient(prefs);
-        agent = new ScreenAgentController(gemini, device, prefs, supabase);
-        diagnostics = new DiagnosticEngine(prefs, device, supabase, voice, voicePack);
+        drive = new DriveBackupManager(this, prefs);
+        agent = new ScreenAgentController(gemini, device, prefs, drive);
+        diagnostics = new DiagnosticEngine(prefs, device, drive, voice, voicePack);
 
         gemini.warmUpAsync();
         captureOAuthIntent(getIntent());
@@ -150,7 +154,7 @@ public class MainActivity extends Activity {
         });
 
         AndroidBridge bridge = new AndroidBridge(
-                this, webView, prefs, device, gemini, agent, voice, voicePack, cameraVision, supabase, diagnostics
+                this, webView, prefs, device, gemini, agent, voice, voicePack, cameraVision, drive, diagnostics
         );
         webView.addJavascriptInterface(bridge, "AndroidBridge");
 
@@ -208,6 +212,52 @@ public class MainActivity extends Activity {
         return !f.exists() || f.delete();
     }
 
+    public void launchExportBackup(String jsonPayload) {
+        pendingExportJson = jsonPayload == null ? "" : jsonPayload;
+        runOnUiThread(() -> {
+            try {
+                String date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("application/json");
+                i.putExtra(Intent.EXTRA_TITLE, "talim-ai-backup-" + date + ".json");
+                startActivityForResult(i, REQ_EXPORT_BACKUP);
+            } catch (Throwable t) {
+                emitBackupFileEvent("export", false, "", "Export unavailable: " + t.getMessage());
+            }
+        });
+    }
+
+    public void launchImportBackup() {
+        runOnUiThread(() -> {
+            try {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("application/json");
+                i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain", "application/octet-stream"});
+                startActivityForResult(i, REQ_IMPORT_BACKUP);
+            } catch (Throwable t) {
+                try {
+                    Intent fb = new Intent(Intent.ACTION_GET_CONTENT).setType("*/*");
+                    startActivityForResult(fb, REQ_IMPORT_BACKUP);
+                } catch (Throwable t2) {
+                    emitBackupFileEvent("import", false, "", "Import unavailable: " + t2.getMessage());
+                }
+            }
+        });
+    }
+
+    private void emitBackupFileEvent(String type, boolean ok, String payload, String message) {
+        try {
+            JSONObject obj = new JSONObject().put("type", type).put("ok", ok).put("message", message == null ? "" : message);
+            if (payload != null && !payload.isEmpty()) obj.put("payload", payload);
+            String json = obj.toString();
+            runOnUiThread(() -> {
+                if (webView != null) webView.evaluateJavascript("if (window.onNativeBackupFileEvent) window.onNativeBackupFileEvent(" + json + ");", null);
+            });
+        } catch (Exception ignored) {}
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -218,6 +268,45 @@ public class MainActivity extends Activity {
             }
             Uri uri = data.getData();
             new Thread(() -> saveCroppedAvatar(uri), "TalimAvatarCrop").start();
+        } else if (requestCode == REQ_EXPORT_BACKUP) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                emitBackupFileEvent("export", false, "", "Export cancelled.");
+                return;
+            }
+            final Uri uri = data.getData();
+            final String content = pendingExportJson == null ? "" : pendingExportJson;
+            pendingExportJson = null;
+            new Thread(() -> {
+                try (java.io.OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (os == null) throw new IllegalStateException("Could not open target file.");
+                    byte[] bytes = content.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    os.write(bytes);
+                    os.flush();
+                    emitBackupFileEvent("export", true, "", "Backup exported (" + bytes.length + " bytes).");
+                } catch (Throwable t) {
+                    emitBackupFileEvent("export", false, "", "Export failed: " + t.getMessage());
+                }
+            }, "TalimExportBackup").start();
+        } else if (requestCode == REQ_IMPORT_BACKUP) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                emitBackupFileEvent("import", false, "", "Import cancelled.");
+                return;
+            }
+            final Uri uri = data.getData();
+            new Thread(() -> {
+                try (InputStream is = getContentResolver().openInputStream(uri)) {
+                    if (is == null) throw new IllegalStateException("Could not read selected file.");
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = is.read(buf)) != -1) baos.write(buf, 0, n);
+                    String raw = new String(baos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                    new JSONObject(raw); // validate JSON syntax before emitting
+                    emitBackupFileEvent("import", true, raw, "Backup file loaded.");
+                } catch (Throwable t) {
+                    emitBackupFileEvent("import", false, "", "Invalid JSON backup: " + t.getMessage());
+                }
+            }, "TalimImportBackup").start();
         }
     }
 
@@ -328,7 +417,7 @@ public class MainActivity extends Activity {
     }
 
     // -------------------------------------------------------------------------
-    // OPTIONAL GOOGLE OAUTH PKCE DEEP-LINK (ONLY IF USER CONFIGURES SUPABASE)
+    // GOOGLE OAUTH 2.0 PKCE DEEP-LINK (com.talim.ai:/oauth2redirect)
     // -------------------------------------------------------------------------
 
     @Override
@@ -341,7 +430,10 @@ public class MainActivity extends Activity {
     private boolean captureOAuthIntent(Intent intent) {
         if (intent == null || intent.getData() == null) return false;
         Uri uri = intent.getData();
-        if ("com.talim.ai".equalsIgnoreCase(uri.getScheme()) && "auth".equalsIgnoreCase(uri.getHost())) {
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        if ("com.talim.ai".equals(scheme) && (path.startsWith("/oauth2redirect") || "oauth2redirect".equals(host))) {
             pendingOAuthUri = uri;
             return true;
         }
@@ -353,31 +445,42 @@ public class MainActivity extends Activity {
         if (uri == null) return;
         pendingOAuthUri = null;
         new Thread(() -> {
-            JSONObject authRes = supabase.handleOAuthCallback(uri);
+            JSONObject authRes = drive.handleOAuthCallback(uri);
+            if (authRes.optBoolean("ok", false)) {
+                prefs.putBoolean(SecurePrefs.K_ONBOARD_GOOGLE_DONE, true);
+            }
             runOnUiThread(() -> {
-                if (webView != null) webView.evaluateJavascript("if (window.onNativeAuthEvent) window.onNativeAuthEvent(" + authRes.toString() + ");", null);
+                if (webView != null) {
+                    webView.evaluateJavascript("if (window.onNativeGoogleAuthEvent) window.onNativeGoogleAuthEvent(" + authRes.toString() + ");", null);
+                }
             });
             if (authRes.optBoolean("ok", false)) {
-                supabase.flushPendingQueue();
-                JSONObject restored = supabase.restoreAllFromCloud();
+                JSONObject restored = drive.restoreBackupFromDrive();
+                try {
+                    restored.put("fromLogin", true);
+                    restored.put("autoOnlyIfEmpty", false);
+                } catch (Exception ignored) {}
                 runOnUiThread(() -> {
-                    if (webView != null) webView.evaluateJavascript("if (window.onNativeCloudRestored) window.onNativeCloudRestored(" + restored.toString() + ");", null);
+                    if (webView != null) {
+                        webView.evaluateJavascript("if (window.onNativeDriveRestoreResult) window.onNativeDriveRestoreResult(" + restored.toString() + ");", null);
+                        webView.evaluateJavascript("if (window.onNativeDriveStatus) window.onNativeDriveStatus(" + drive.getStatusJson().toString() + ");", null);
+                    }
                 });
             }
         }, "TalimOAuthCallback").start();
     }
 
     private void refreshSessionAndQueueAsync() {
-        if (!supabase.isConfigured()) return;
+        if (!drive.isSignedIn()) return;
         new Thread(() -> {
-            JSONObject ref = supabase.refreshSessionIfNeeded(false);
-            if (supabase.isConfiguredWithSession()) {
-                supabase.flushPendingQueue();
-                runOnUiThread(() -> {
-                    if (webView != null) webView.evaluateJavascript("if (window.onNativeAuthEvent) window.onNativeAuthEvent(" + ref.toString() + ");", null);
-                });
-            }
-        }, "TalimBootAuth").start();
+            drive.refreshAccessTokenIfNeeded();
+            String statusJson = drive.getStatusJson().toString();
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript("if (window.onNativeDriveStatus) window.onNativeDriveStatus(" + statusJson + ");", null);
+                }
+            });
+        }, "TalimBootDrive").start();
     }
 
     @Override

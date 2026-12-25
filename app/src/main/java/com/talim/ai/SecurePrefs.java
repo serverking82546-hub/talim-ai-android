@@ -16,8 +16,9 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * Stores API keys, Supabase session/offline queue, voice pack config, and assistant preferences
- * encrypted at rest using Android Keystore AES-256-GCM.
+ * Local-first encrypted storage using Android Keystore AES-256-GCM.
+ * Holds the user's Gemini API key, Google Sign-In + Drive appDataFolder OAuth tokens,
+ * consent flags, voice pack config, and assistant preferences. Zero Supabase required.
  */
 public class SecurePrefs {
     private static final String TAG = "TalimSecurePrefs";
@@ -29,17 +30,26 @@ public class SecurePrefs {
 
     public static final String K_GEMINI_KEY = "gemini_api_key";
     public static final String K_GEMINI_MODEL = "gemini_model";
-    public static final String K_SUPABASE_URL = "supabase_url";
-    public static final String K_SUPABASE_ANON_KEY = "supabase_anon_key";
-    public static final String K_SUPABASE_ACCESS_TOKEN = "supabase_access_token";
-    public static final String K_SUPABASE_REFRESH_TOKEN = "supabase_refresh_token";
-    public static final String K_SUPABASE_EXPIRES_AT_MS = "supabase_expires_at_ms";
-    public static final String K_SUPABASE_USER_ID = "supabase_user_id";
-    public static final String K_SUPABASE_USER_EMAIL = "supabase_user_email";
-    public static final String K_SUPABASE_PKCE_VERIFIER = "supabase_pkce_verifier";
-    public static final String K_SUPABASE_PENDING_QUEUE = "supabase_pending_queue";
-    public static final String K_SUPABASE_LAST_SYNC_MS = "supabase_last_sync_ms";
-    public static final String K_SUPABASE_LAST_ERROR = "supabase_last_error";
+
+    // Google Sign-In + Drive appDataFolder OAuth 2.0 PKCE tokens
+    public static final String K_GOOGLE_CLIENT_ID = "google_oauth_client_id";
+    public static final String K_GOOGLE_ACCESS_TOKEN = "google_access_token";
+    public static final String K_GOOGLE_REFRESH_TOKEN = "google_refresh_token";
+    public static final String K_GOOGLE_EXPIRES_AT_MS = "google_expires_at_ms";
+    public static final String K_GOOGLE_USER_ID = "google_user_id";
+    public static final String K_GOOGLE_USER_EMAIL = "google_user_email";
+    public static final String K_GOOGLE_USER_NAME = "google_user_name";
+    public static final String K_GOOGLE_PKCE_VERIFIER = "google_pkce_verifier";
+
+    // Real Drive backup telemetry
+    public static final String K_DRIVE_FILE_ID = "drive_backup_file_id";
+    public static final String K_DRIVE_LAST_BACKUP_MS = "drive_last_backup_ms";
+    public static final String K_DRIVE_LAST_BACKUP_BYTES = "drive_last_backup_bytes";
+    public static final String K_DRIVE_LAST_ERROR = "drive_last_error";
+    public static final String K_DRIVE_LAST_STATUS = "drive_last_status"; // Drive Connected | Local Only | Offline | Sync Error
+    public static final String K_DRIVE_DIRTY = "drive_backup_dirty";
+
+    // User, voice, consent & UI preferences
     public static final String K_USER_NAME = "user_name";
     public static final String K_USER_MEMORIES = "user_memories";
     public static final String K_VOICE_GENDER = "voice_gender";
@@ -47,13 +57,14 @@ public class SecurePrefs {
     public static final String K_VOICE_PACK_URL = "voice_pack_url";
     public static final String K_VOICE_PACK_MALE_URL = "voice_pack_male_url";
     public static final String K_VOICE_PACK_FEMALE_URL = "voice_pack_female_url";
-    public static final String K_ACTIVE_VOICE_PACK = "active_voice_pack"; // indian_male | indian_female
+    public static final String K_ACTIVE_VOICE_PACK = "active_voice_pack";
     public static final String K_WAKE_MODE_ENABLED = "wake_mode_enabled";
     public static final String K_TERMS_ACCEPTED = "terms_accepted";
     public static final String K_TERMS_ACCEPTED_AT_MS = "terms_accepted_at_ms";
+    public static final String K_ONBOARD_GOOGLE_DONE = "onboard_google_done";
     public static final String K_CAMERA_PERM_REQUESTED = "camera_perm_requested";
     public static final String K_USE_VISION_SCREEN = "use_vision_screen";
-    public static final String K_WEB_GROUNDING_MODE = "web_grounding_mode"; // auto | on | off
+    public static final String K_WEB_GROUNDING_MODE = "web_grounding_mode";
     public static final String K_GITHUB_REPO = "github_repo";
     public static final String K_ORB_ACCENT = "orb_accent_hex";
 
@@ -65,14 +76,18 @@ public class SecurePrefs {
         this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    public void clearSupabaseSession() {
+    public void clearGoogleSession() {
         prefs.edit()
-                .remove(K_SUPABASE_ACCESS_TOKEN)
-                .remove(K_SUPABASE_REFRESH_TOKEN)
-                .remove(K_SUPABASE_EXPIRES_AT_MS)
-                .remove(K_SUPABASE_USER_ID)
-                .remove(K_SUPABASE_USER_EMAIL)
-                .remove(K_SUPABASE_PKCE_VERIFIER)
+                .remove(K_GOOGLE_ACCESS_TOKEN)
+                .remove(K_GOOGLE_REFRESH_TOKEN)
+                .remove(K_GOOGLE_EXPIRES_AT_MS)
+                .remove(K_GOOGLE_USER_ID)
+                .remove(K_GOOGLE_USER_EMAIL)
+                .remove(K_GOOGLE_USER_NAME)
+                .remove(K_GOOGLE_PKCE_VERIFIER)
+                .remove(K_DRIVE_FILE_ID)
+                .putString(K_DRIVE_LAST_STATUS, "Local Only")
+                .putString(K_DRIVE_LAST_ERROR, "")
                 .apply();
     }
 
@@ -83,8 +98,7 @@ public class SecurePrefs {
         }
         String trimmed = value.trim();
         try {
-            String encrypted = encrypt(trimmed);
-            prefs.edit().putString(key, "ENC1:" + encrypted).apply();
+            prefs.edit().putString(key, "ENC1:" + encrypt(trimmed)).apply();
         } catch (Exception e) {
             Log.w(TAG, "Keystore encryption fallback for " + key + ": " + e.getMessage());
             prefs.edit().putString(key, "RAW:" + trimmed).apply();
@@ -95,11 +109,8 @@ public class SecurePrefs {
         String stored = prefs.getString(key, null);
         if (stored == null || stored.isEmpty()) return fallback;
         try {
-            if (stored.startsWith("ENC1:")) {
-                return decrypt(stored.substring(5));
-            } else if (stored.startsWith("RAW:")) {
-                return stored.substring(4);
-            }
+            if (stored.startsWith("ENC1:")) return decrypt(stored.substring(5));
+            if (stored.startsWith("RAW:")) return stored.substring(4);
             return stored;
         } catch (Exception e) {
             Log.w(TAG, "Decrypt failed for " + key + ": " + e.getMessage());
@@ -107,29 +118,12 @@ public class SecurePrefs {
         }
     }
 
-    public void putString(String key, String value) {
-        prefs.edit().putString(key, value == null ? "" : value).apply();
-    }
-
-    public String getString(String key, String fallback) {
-        return prefs.getString(key, fallback);
-    }
-
-    public void putLong(String key, long value) {
-        prefs.edit().putLong(key, value).apply();
-    }
-
-    public long getLong(String key, long fallback) {
-        return prefs.getLong(key, fallback);
-    }
-
-    public void putBoolean(String key, boolean value) {
-        prefs.edit().putBoolean(key, value).apply();
-    }
-
-    public boolean getBoolean(String key, boolean fallback) {
-        return prefs.getBoolean(key, fallback);
-    }
+    public void putString(String key, String value) { prefs.edit().putString(key, value == null ? "" : value).apply(); }
+    public String getString(String key, String fallback) { return prefs.getString(key, fallback); }
+    public void putLong(String key, long value) { prefs.edit().putLong(key, value).apply(); }
+    public long getLong(String key, long fallback) { return prefs.getLong(key, fallback); }
+    public void putBoolean(String key, boolean value) { prefs.edit().putBoolean(key, value).apply(); }
+    public boolean getBoolean(String key, boolean fallback) { return prefs.getBoolean(key, fallback); }
 
     public String getGeminiApiKey() {
         return getSecret(K_GEMINI_KEY, BuildConfigSafe.DEFAULT_GEMINI_API_KEY).trim();
@@ -140,12 +134,9 @@ public class SecurePrefs {
         return (m == null || m.trim().isEmpty()) ? DEFAULT_MODEL : m.trim();
     }
 
-    public String getSupabaseUrl() {
-        return getSecret(K_SUPABASE_URL, BuildConfigSafe.DEFAULT_SUPABASE_URL).trim();
-    }
-
-    public String getSupabaseAnonKey() {
-        return getSecret(K_SUPABASE_ANON_KEY, BuildConfigSafe.DEFAULT_SUPABASE_ANON_KEY).trim();
+    public String getGoogleOAuthClientId() {
+        String saved = getSecret(K_GOOGLE_CLIENT_ID, "").trim();
+        return saved.isEmpty() ? BuildConfigSafe.DEFAULT_GOOGLE_OAUTH_CLIENT_ID.trim() : saved;
     }
 
     private SecretKey getOrCreateKey() throws Exception {
@@ -153,67 +144,49 @@ public class SecurePrefs {
         ks.load(null);
         if (ks.containsAlias(KEY_ALIAS)) {
             KeyStore.Entry entry = ks.getEntry(KEY_ALIAS, null);
-            if (entry instanceof KeyStore.SecretKeyEntry) {
-                return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
-            }
+            if (entry instanceof KeyStore.SecretKeyEntry) return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
         }
         KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE);
-        KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
-        )
+        kg.init(new KeyGenParameterSpec.Builder(
+                KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build();
-        kg.init(spec);
+                .setKeySize(256).build());
         return kg.generateKey();
     }
 
     private String encrypt(String plaintext) throws Exception {
-        SecretKey secretKey = getOrCreateKey();
         Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey);
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
         byte[] iv = cipher.getIV();
-        byte[] ciphertext = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
-        byte[] combined = new byte[1 + iv.length + ciphertext.length];
-        combined[0] = (byte) iv.length;
-        System.arraycopy(iv, 0, combined, 1, iv.length);
-        System.arraycopy(ciphertext, 0, combined, 1 + iv.length, ciphertext.length);
-        return Base64.encodeToString(combined, Base64.NO_WRAP);
+        byte[] ct = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+        byte[] out = new byte[1 + iv.length + ct.length];
+        out[0] = (byte) iv.length;
+        System.arraycopy(iv, 0, out, 1, iv.length);
+        System.arraycopy(ct, 0, out, 1 + iv.length, ct.length);
+        return Base64.encodeToString(out, Base64.NO_WRAP);
     }
 
     private String decrypt(String encoded) throws Exception {
         byte[] combined = Base64.decode(encoded, Base64.NO_WRAP);
         int ivLen = combined[0] & 0xFF;
         byte[] iv = new byte[ivLen];
-        byte[] ciphertext = new byte[combined.length - 1 - ivLen];
+        byte[] ct = new byte[combined.length - 1 - ivLen];
         System.arraycopy(combined, 1, iv, 0, ivLen);
-        System.arraycopy(combined, 1 + ivLen, ciphertext, 0, ciphertext.length);
-        SecretKey secretKey = getOrCreateKey();
+        System.arraycopy(combined, 1 + ivLen, ct, 0, ct.length);
         Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-        cipher.init(Cipher.DECRYPT_MODE, secretKey, new GCMParameterSpec(GCM_TAG_BITS, iv));
-        byte[] plaintext = cipher.doFinal(ciphertext);
-        return new String(plaintext, StandardCharsets.UTF_8);
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
+        return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
     }
 
-    /**
-     * Reads BuildConfig defaults via reflection so the same source builds both
-     * with Gradle (generated BuildConfig) and direct Android SDK aapt2/javac.
-     */
     static final class BuildConfigSafe {
-        static final String DEFAULT_SUPABASE_URL = readField("DEFAULT_SUPABASE_URL");
-        static final String DEFAULT_SUPABASE_ANON_KEY = readField("DEFAULT_SUPABASE_ANON_KEY");
+        static final String DEFAULT_GOOGLE_OAUTH_CLIENT_ID = readField("DEFAULT_GOOGLE_OAUTH_CLIENT_ID");
         static final String DEFAULT_GEMINI_API_KEY = readField("DEFAULT_GEMINI_API_KEY");
-
         private static String readField(String name) {
             try {
-                Class<?> cls = Class.forName("com.talim.ai.BuildConfig");
-                Object v = cls.getField(name).get(null);
+                Object v = Class.forName("com.talim.ai.BuildConfig").getField(name).get(null);
                 return v instanceof String ? (String) v : "";
-            } catch (Throwable ignored) {
-                return "";
-            }
+            } catch (Throwable ignored) { return ""; }
         }
     }
 }

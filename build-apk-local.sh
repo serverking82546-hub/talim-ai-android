@@ -33,8 +33,7 @@ get_prop() {
   printf '%s' "$val" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
-SB_URL="$(get_prop SUPABASE_URL)"
-SB_KEY="$(get_prop SUPABASE_ANON_KEY)"
+G_CLIENT_ID="$(get_prop GOOGLE_OAUTH_CLIENT_ID)"
 GM_KEY="$(get_prop GEMINI_API_KEY)"
 
 mkdir -p "$OUT/gen/com/talim/ai"
@@ -44,10 +43,9 @@ public final class BuildConfig {
     public static final boolean DEBUG = true;
     public static final String APPLICATION_ID = "com.talim.ai";
     public static final String BUILD_TYPE = "debug";
-    public static final int VERSION_CODE = 4;
-    public static final String VERSION_NAME = "1.3.0";
-    public static final String DEFAULT_SUPABASE_URL = "${SB_URL}";
-    public static final String DEFAULT_SUPABASE_ANON_KEY = "${SB_KEY}";
+    public static final int VERSION_CODE = 5;
+    public static final String VERSION_NAME = "1.4.0";
+    public static final String DEFAULT_GOOGLE_OAUTH_CLIENT_ID = "${G_CLIENT_ID}";
     public static final String DEFAULT_GEMINI_API_KEY = "${GM_KEY}";
 }
 EOF
@@ -68,8 +66,8 @@ echo "[2/6] Linking resources, manifest, and assets..."
   --auto-add-overlay \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
-  --version-code 4 \
-  --version-name 1.3.0
+  --version-code 5 \
+  --version-name 1.4.0
 
 echo "[3/6] Compiling Java sources (JDK release 11)..."
 mapfile -t JAVA_FILES < <(find "$PROJECT_DIR/app/src/main/java" "$OUT/gen" -name "*.java" | sort)

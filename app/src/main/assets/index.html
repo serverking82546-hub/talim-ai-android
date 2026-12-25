@@ -8,8 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
-  <!-- Supabase JS Client (CDN) -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Local-First + Google Drive (appDataFolder) Backup — Zero External SDK Required -->
   <style>
     /* =====================================================================
        TALIM AI — 7 PREMIUM GLASS THEMES (DARK & LIGHT)
@@ -1033,7 +1032,7 @@
         <span class="badge-pill">Required Once</span>
       </div>
       <p style="font-size:12px; color:var(--text-secondary); line-height:1.45; margin-bottom:12px;">
-        Talim AI works locally using your own <b>Google / Gemini API Key</b> (encrypted on this phone with Android Keystore). No account or Supabase key is required. Before activating permissions, please review why each may be requested:
+        Talim AI is <b>local-first</b> and uses your own <b>Google / Gemini API Key</b> (encrypted in Android Keystore). Optional Google Sign-In backs up history &amp; memories only to your private Drive <code>appDataFolder</code>. Before activating permissions, review why each may be requested:
       </p>
       <div style="display:flex; flex-direction:column; gap:7px; font-size:12px; line-height:1.38; margin-bottom:14px;">
         <div class="memory-item" style="margin:0;"><span>🎙️ <b>Microphone</b> — Voice commands, “Talim” wake-word &amp; Hinglish replies.</span></div>
@@ -1050,6 +1049,26 @@
       <button class="glass-btn primary" style="width:100%;" onclick="acceptTermsAndContinue()">Accept &amp; Continue</button>
     </div>
   </div>
+
+  <!-- Merge / Replace Restore Confirmation Modal -->
+  <div id="restore-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="glass-strong modal-sheet">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+        <h3 style="font-size:17px; font-weight:800;">Restore Backup Found</h3>
+        <span class="badge-pill" id="restore-modal-source">Drive</span>
+      </div>
+      <p id="restore-modal-desc" style="font-size:12.5px; color:var(--text-secondary); line-height:1.45; margin-bottom:14px;">
+        Saved chats, memories, and preferences were found, and this device already has local data. How would you like to restore?
+      </p>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <button class="glass-btn primary" style="width:100%;" onclick="applyPendingRestore('merge')">Merge with Local Data (Recommended)</button>
+        <button class="glass-btn" style="width:100%;" onclick="applyPendingRestore('replace')">Replace Local Data</button>
+        <button class="glass-btn" style="width:100%; opacity:0.85;" onclick="applyPendingRestore('keep')">Keep Current Local Data</button>
+      </div>
+    </div>
+  </div>
+
+  <input type="file" id="browser-import-file" accept=".json,application/json" style="display:none;" onchange="handleBrowserImportFile(event)" />
 
   <div class="app-shell">
 
@@ -1105,44 +1124,55 @@
 
       <div>
         <h2 class="login-headline">Smarter Days Begin with<br/>your Personal AI</h2>
-        <p class="login-sub">API-key-only setup, Indian Male/Female voice packs, camera vision, wake-word & real screen control.</p>
+        <p class="login-sub">Local-first memory, private Google Drive backup, Indian voice packs, camera vision &amp; real screen control.</p>
 
         <div class="glass auth-card">
           <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
-            <span style="font-size:13px; font-weight:700;">🔑 Google / Gemini API Key Setup</span>
-            <span class="badge-pill">Only Required Key</span>
+            <span style="font-size:13px; font-weight:700;">Step 1 of 3 · Private Backup</span>
+            <span class="badge-pill">drive.appdata</span>
           </div>
-          <p style="font-size:11.5px; color:var(--text-secondary); line-height:1.4; margin-bottom:10px;">
-            Paste your Google AI Studio key once. Stored securely in Android Keystore — <b>no Supabase or account login needed</b>.
+          <p style="font-size:11.5px; color:var(--text-secondary); line-height:1.45; margin-bottom:12px;">
+            Sign in with Google to automatically back up and restore your chats, memories &amp; settings in a <b>hidden private app folder</b> (cannot see your personal Drive files).
           </p>
-          <div class="input-group">
-            <label>Gemini API Key</label>
-            <input type="password" id="onboard-gemini-key" class="glass-input" placeholder="AIza..." oninput="liveCheckOnboardKey()" />
-            <div id="onboard-key-hint" style="font-size:11px; margin-top:4px; color:var(--text-secondary);"></div>
+          <button class="glass-btn" style="width:100%; background:rgba(255,255,255,0.94); color:#111827; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="handleGoogleSignIn(true)" id="google-signin-btn">
+            <span>🔵</span><span>Continue with Google</span>
+          </button>
+          <button class="glass-btn" style="width:100%; margin-top:9px;" onclick="skipGoogleOnboarding()">Continue Offline / Local Only →</button>
+          <div id="login-drive-note" style="font-size:10.5px; color:var(--text-secondary); margin-top:9px; text-align:center; line-height:1.35;">
+            Works 100% offline with local storage &amp; manual .json Export/Import.
           </div>
-          <button class="glass-btn primary" style="width:100%; margin-top:2px;" onclick="completeApiKeyOnboarding()">Save Key &amp; Continue</button>
-          <button class="glass-btn" style="width:100%; margin-top:8px;" onclick="enterAsGuest()">Skip for Now (Explore App)</button>
-
-          <details style="margin-top:12px; border-top:1px solid var(--glass-border); padding-top:10px;">
-            <summary style="font-size:11.5px; color:var(--text-secondary); cursor:pointer; font-weight:600;">Optional: Cloud Backup &amp; Account Login</summary>
-            <div style="margin-top:10px;">
-              <div class="auth-tabs">
-                <button class="auth-tab active" id="tab-login" onclick="switchAuthTab('login')">Login</button>
-                <button class="auth-tab" id="tab-signup" onclick="switchAuthTab('signup')">Create Account</button>
-              </div>
-              <div class="input-group">
-                <label>Email</label>
-                <input type="email" id="auth-email" class="glass-input" placeholder="you@example.com" />
-              </div>
-              <div class="input-group">
-                <label>Password</label>
-                <input type="password" id="auth-password" class="glass-input" placeholder="••••••••" />
-              </div>
-              <button class="glass-btn primary" style="width:100%; margin-top:4px;" onclick="handleAuthSubmit()" id="auth-submit-btn">Sign In (Optional)</button>
-              <button class="glass-btn" style="width:100%; margin-top:8px; background:rgba(255,255,255,0.92); color:#111827; font-weight:700;" onclick="handleGoogleSignIn()" id="google-signin-btn">🔵 Continue with Google (Optional)</button>
-            </div>
-          </details>
         </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SCREEN 1B: STEP 3 — GEMINI API KEY SETUP (ONLY CREDENTIAL)
+         ================================================================ -->
+    <section id="screen-api-setup" class="screen">
+      <div>
+        <div class="login-top-badge">Step 3 of 3</div>
+        <h1 class="login-title">Connect Gemini</h1>
+      </div>
+
+      <div class="glass" style="padding:20px; border-radius:24px; margin:20px 0;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+          <span style="font-size:14px; font-weight:700;">🔑 Google / Gemini API Key</span>
+          <span class="badge-pill">Encrypted</span>
+        </div>
+        <p style="font-size:12px; color:var(--text-secondary); line-height:1.45; margin-bottom:14px;">
+          Your Gemini API Key is the <b>only credential</b> you need. It is encrypted locally in Android Keystore and is <b>never</b> uploaded to Drive backups or exported JSON files.
+        </p>
+        <div class="input-group">
+          <label>Google / Gemini API Key</label>
+          <input type="password" id="onboard-gemini-key" class="glass-input" placeholder="AIza..." oninput="liveCheckOnboardKey()" autocomplete="off" />
+          <div id="onboard-key-hint" style="font-size:11px; margin-top:5px; color:var(--text-secondary);"></div>
+        </div>
+        <button class="glass-btn primary" style="width:100%; margin-top:4px;" onclick="completeApiKeyOnboarding()">Save Key &amp; Enter App</button>
+        <button class="glass-btn" style="width:100%; margin-top:8px;" onclick="skipApiKeyOnboarding()">Skip for Now</button>
+      </div>
+
+      <div class="glass" style="padding:13px 15px; font-size:11.5px; color:var(--text-secondary); line-height:1.45;">
+        Tip: Keys start with <code>AIza...</code> (capital <b>I</b>, not lowercase <b>l</b>). Get a key from Google AI Studio and paste it anytime in <b>Profile → Gemini API Key Vault</b>.
       </div>
     </section>
 
@@ -1181,7 +1211,7 @@
       <div class="glass premium-card">
         <div class="premium-card-text">
           <h2>Talim AI Pro</h2>
-          <p>Full voice screen control, Supabase memory sync & 7 glass themes unlocked.</p>
+          <p>Full voice screen control, local-first &amp; Drive backup &amp; 7 glass themes unlocked.</p>
           <button class="glass-btn" onclick="goScreen('screen-voice')">Talk Now</button>
         </div>
         <svg class="premium-bot-mini" viewBox="0 0 200 200" fill="none">
@@ -1457,7 +1487,7 @@
 </svg></div>
           <div>
             <h4 id="prof-title" style="font-size:16px;">Taleem</h4>
-            <p id="prof-sub" style="font-size:12px; color:var(--text-secondary);">Local + Supabase Sync Ready</p>
+            <p id="prof-sub" style="font-size:12px; color:var(--text-secondary);">Local-First · Offline Ready</p>
           </div>
         </div>
         <div class="input-group">
@@ -1496,10 +1526,10 @@
         <div id="memory-list"></div>
       </div>
 
-      <!-- Password-Protected API & Supabase Keys Vault -->
+      <!-- Password-Protected Gemini API Key Vault -->
       <div class="glass" style="padding:16px; margin-bottom:14px;">
         <div class="section-head" style="margin-top:0;">
-          <h4>🔒 API &amp; Supabase Keys Vault</h4>
+          <h4>🔒 Gemini API Key Vault</h4>
           <span class="badge-pill" id="vault-status-badge">Locked</span>
         </div>
 
@@ -1522,7 +1552,7 @@
         <!-- View B: Locked (requires existing password) -->
         <div id="vault-locked-view" style="display:none;">
           <p style="font-size:12px; color:var(--text-secondary); margin-bottom:10px; line-height:1.4;">
-            API &amp; Supabase keys dekhne ya edit karne ke liye Vault password enter karo.
+            Gemini API key dekhne ya edit karne ke liye Vault password enter karo.
           </p>
           <div class="input-group">
             <label>Enter Vault Password</label>
@@ -1547,16 +1577,11 @@
               <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Ultra-Light)</option>
             </select>
           </div>
-          <div class="input-group">
-            <label>Supabase Project URL</label>
-            <input type="text" id="cfg-sb-url" class="glass-input" placeholder="https://xxxx.supabase.co" />
-          </div>
-          <div class="input-group">
-            <label>Supabase Anon / Publishable Key</label>
-            <input type="password" id="cfg-sb-key" class="glass-input" placeholder="eyJhbGciOi..." />
+          <div style="font-size:11px; color:var(--text-secondary); margin-bottom:10px; line-height:1.35;">
+            Stored locally in Android Keystore (AES-256-GCM). Never included in Drive backups or JSON exports.
           </div>
           <div style="display:flex; gap:8px; margin-bottom:14px;">
-            <button class="glass-btn primary" style="flex:1;" onclick="saveKeysFromUI()">Save Keys</button>
+            <button class="glass-btn primary" style="flex:1;" onclick="saveKeysFromUI()">Save API Key</button>
             <button class="glass-btn" onclick="lockVault()">Lock 🔒</button>
           </div>
 
@@ -1624,28 +1649,42 @@
         </div>
       </div>
 
-            <!-- Supabase History & GitHub Sync Card -->
-      <div class="glass" style="padding:16px; margin-bottom:14px;">
+      <!-- Local-First & Private Google Drive (appDataFolder) Backup Card -->
+      <div class="glass" id="backup-settings-card" style="padding:16px; margin-bottom:14px;">
         <div class="section-head" style="margin-top:0;">
-          <h4>☁️ Optional Cloud Sync (Supabase)</h4>
-          <span class="badge-pill" id="cloud-sync-badge">Local Mode</span>
+          <h4>☁️ Local-First &amp; Google Drive Backup</h4>
+          <span class="badge-pill" id="drive-status-badge">Local Only</span>
         </div>
-        <p style="font-size:12px; color:var(--text-secondary); margin-bottom:10px; line-height:1.4;">
-          Login session, chat history aur memories ko Supabase tables me push/pull karo. GitHub Actions APK build ke liye is file ko <code>index.html</code> ya <code>talim-ai-index.html</code> ke roop me attach karein.
+        <p style="font-size:11.5px; color:var(--text-secondary); margin-bottom:9px; line-height:1.4;">
+          All chats, voice logs, memories &amp; preferences are saved locally first (works offline). With Google Sign-In, a compressed backup (<code>assistant_backup.json.gz</code>) syncs privately to Drive <code>appDataFolder</code>. Your Gemini API key is never included in backups.
         </p>
+        <div id="drive-account-email" style="font-size:11.5px; font-weight:600; margin-bottom:3px;">Not signed in with Google (Local Only).</div>
+        <div id="drive-last-backup" style="font-size:11px; color:var(--text-secondary); margin-bottom:10px;">No Drive backup uploaded yet.</div>
         <div style="display:flex; gap:8px; margin-bottom:8px;">
-          <button class="glass-btn primary" style="flex:1; font-size:12.5px;" onclick="syncHistoryToSupabase()">Push History</button>
-          <button class="glass-btn" style="flex:1; font-size:12.5px;" onclick="pullHistoryFromSupabase()">Pull History</button>
-        </div>
-        <div id="sb-account-email" style="font-size:11.5px; color:var(--text-secondary); margin-bottom:8px;">Not signed in with Google/Gmail.</div>
-        <div style="display:flex; gap:8px; margin-bottom:8px;">
-          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="handleGoogleSignIn()">Google Login</button>
-          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="restoreCloudDataUI()">Restore Cloud</button>
+          <button class="glass-btn primary" style="flex:1; font-size:12px;" onclick="handleGoogleSignIn(false)" id="drive-signin-btn">Continue with Google</button>
+          <button class="glass-btn" style="flex:1; font-size:12px; display:none;" onclick="signOutGoogleDriveUI()" id="drive-signout-btn">Sign Out</button>
         </div>
         <div style="display:flex; gap:8px; margin-bottom:8px;">
-          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="testSupabaseConnectionUI()">Test Connection</button>
-          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="flushSupabaseQueueUI()" id="sb-flush-btn">Sync Queue (0)</button>
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="backupNowUI()">Backup Now</button>
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="restoreFromDriveUI()">Restore from Drive</button>
         </div>
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="exportBackupJsonUI()">Export Backup (.json)</button>
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="importBackupJsonUI()">Import Backup (.json)</button>
+        </div>
+        <details style="border-top:1px solid var(--glass-border); padding-top:9px; margin-bottom:10px;">
+          <summary style="font-size:11.5px; color:var(--text-secondary); cursor:pointer; font-weight:600;">OAuth Client ID Setup (Google Cloud Console)</summary>
+          <div style="margin-top:8px;">
+            <p style="font-size:11px; color:var(--text-secondary); line-height:1.38; margin-bottom:7px;">
+              Optional if not baked at build time. Create an <b>Android OAuth 2.0 Client ID</b> for package <code>com.talim.ai</code> with your signing SHA-1 and scope <code>drive.appdata</code>. Redirect: <code>com.talim.ai:/oauth2redirect</code>.
+            </p>
+            <div class="input-group" style="margin-bottom:6px;">
+              <label>Android OAuth Client ID</label>
+              <input type="text" id="cfg-google-client-id" class="glass-input" placeholder="123456-abc.apps.googleusercontent.com" />
+            </div>
+            <button class="glass-btn" style="width:100%; font-size:11.5px;" onclick="saveGoogleOAuthClientIdUI()">Save Client ID</button>
+          </div>
+        </details>
         <div class="input-group" style="margin-bottom:0;">
           <label>GitHub Repository (Reference)</label>
           <input type="text" id="cfg-github-repo" class="glass-input" placeholder="e.g. username/repo-name" onchange="saveGithubRepoRef()" />
@@ -1669,9 +1708,7 @@
        🔑 CONFIG SECTION — ADD YOUR KEYS HERE (OR IN PROFILE -> API KEYS)
        ===================================================================== */
     const TALIM_CONFIG = {
-      SUPABASE_URL: "",          // <-- Paste your Supabase Project URL here (e.g. "https://xyz.supabase.co")
-      SUPABASE_ANON_KEY: "",     // <-- Paste your Supabase Anon / Publishable Key here
-      GEMINI_API_KEY: "",        // <-- Paste your Google Gemini API Key here (starts with "AIza...")
+      GEMINI_API_KEY: "",        // <-- Google Gemini API Key (encrypted locally in Android Keystore, starts with "AIza...")
       GEMINI_MODEL: "gemini-3.5-flash-lite",
       GEMINI_FALLBACK_MODELS: [
         "gemini-3.5-flash-lite",
@@ -1712,25 +1749,29 @@
     ];
 
     /* =====================================================================
-       STATE & SUPABASE INIT
+       STATE — LOCAL-FIRST (ENCRYPTED KEY + OPTIONAL GOOGLE DRIVE BACKUP)
        ===================================================================== */
-    let supabaseClient = null;
     let currentUser = null;
-    let authMode = "login";
+    let driveStatus = { status: "Local Only", signedIn: false, email: "", lastBackupMs: 0, lastBackupBytes: 0, hasClientId: false };
+    let pendingRestorePayload = null;
+    let pendingRestoreSource = "Drive";
+    let _backupDebounceTimer = null;
     let recognition = null;
     let isListening = false;
+
+    const DEFAULT_MEMORIES = ["User's favorite AI is Talim", "User prefers natural Hinglish & English replies"];
+    const DEFAULT_HISTORY = [
+      "Can you recommend strategies for improving my coding?",
+      "Generate 10 cool project ideas for my YouTube channel"
+    ];
+    const DEFAULT_MSG_TEXT = "Hello! Main Talim AI hoon. Tum bol kar phone control kar sakte ho ya mujhse koi bhi sawaal pooch sakte ho.";
 
     let state = {
       profile: { name: "Taleem", location: "Lucknow, India", bio: "Helpful, smart and friendly personal AI." },
       theme: "crimson",
-      memories: ["User's favorite AI is Talim", "User prefers natural Hinglish & English replies"],
-      history: [
-        "Can you recommend strategies for improving my coding?",
-        "Generate 10 cool project ideas for my YouTube channel"
-      ],
-      messages: [
-        { role: "ai", text: "Hello! Main Talim AI hoon. Tum bol kar phone control kar sakte ho ya mujhse koi bhi sawaal pooch sakte ho." }
-      ],
+      memories: [...DEFAULT_MEMORIES],
+      history: [...DEFAULT_HISTORY],
+      messages: [{ role: "ai", text: DEFAULT_MSG_TEXT }],
       permState: {}
     };
 
@@ -1739,36 +1780,15 @@
         const saved = localStorage.getItem("talim_ai_state_v1");
         if (saved) state = { ...state, ...JSON.parse(saved) };
         const savedKeys = JSON.parse(localStorage.getItem("talim_ai_keys_v1") || "{}");
-        if (savedKeys.SUPABASE_URL) TALIM_CONFIG.SUPABASE_URL = savedKeys.SUPABASE_URL;
-        if (savedKeys.SUPABASE_ANON_KEY) TALIM_CONFIG.SUPABASE_ANON_KEY = savedKeys.SUPABASE_ANON_KEY;
         if (savedKeys.GEMINI_API_KEY) TALIM_CONFIG.GEMINI_API_KEY = savedKeys.GEMINI_API_KEY;
         if (savedKeys.GEMINI_MODEL) TALIM_CONFIG.GEMINI_MODEL = savedKeys.GEMINI_MODEL;
       } catch (e) {}
     }
 
     function saveLocalState() {
-      localStorage.setItem("talim_ai_state_v1", JSON.stringify(state));
-    }
-
-    function initSupabase() {
-      if (TALIM_CONFIG.SUPABASE_URL && TALIM_CONFIG.SUPABASE_ANON_KEY && window.supabase) {
-        try {
-          supabaseClient = window.supabase.createClient(TALIM_CONFIG.SUPABASE_URL, TALIM_CONFIG.SUPABASE_ANON_KEY);
-          supabaseClient.auth.getSession().then(({ data }) => {
-            if (data?.session?.user) {
-              currentUser = data.session.user;
-              if (window.AndroidBridge && window.AndroidBridge.syncSupabaseSession) {
-                window.AndroidBridge.syncSupabaseSession(data.session.access_token || "", currentUser.id || "");
-              }
-              renderProfile();
-              syncFromSupabase();
-            }
-          }).catch(() => {});
-          showToast("Supabase connected!");
-        } catch (e) {
-          console.warn("Supabase init failed:", e);
-        }
-      }
+      try {
+        localStorage.setItem("talim_ai_state_v1", JSON.stringify(state));
+      } catch (e) {}
     }
 
     function esc(s) {
@@ -1792,7 +1812,7 @@
       document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
       document.getElementById(id).classList.add("active");
       const nav = document.getElementById("bottom-nav");
-      if (id === "screen-login") {
+      if (id === "screen-login" || id === "screen-api-setup") {
         nav.classList.remove("visible");
       } else {
         nav.classList.add("visible");
@@ -1803,54 +1823,153 @@
     }
 
     /* =====================================================================
-       AUTH (SUPABASE + GUEST)
+       LOCAL-FIRST + GOOGLE DRIVE (appDataFolder) BACKUP & RESTORE
        ===================================================================== */
-    function switchAuthTab(mode) {
-      authMode = mode;
-      document.getElementById("tab-login").classList.toggle("active", mode === "login");
-      document.getElementById("tab-signup").classList.toggle("active", mode === "signup");
-      document.getElementById("auth-submit-btn").textContent = mode === "login" ? "Sign In with Supabase" : "Create Account";
+    function hasGeminiKeyConfigured() {
+      return !!(TALIM_CONFIG.GEMINI_API_KEY && TALIM_CONFIG.GEMINI_API_KEY.trim()) || !!window._nativeHasGeminiKey;
     }
 
-    async function handleAuthSubmit() {
-      const email = document.getElementById("auth-email").value.trim();
-      const password = document.getElementById("auth-password").value.trim();
-      if (!email || !password) return showToast("Email aur password daalo");
+    function hasMeaningfulLocalData() {
+      const memDiff = (state.memories || []).some(m => !DEFAULT_MEMORIES.includes(m));
+      const histDiff = (state.history || []).some(h => !DEFAULT_HISTORY.includes(h));
+      const msgDiff = (state.messages || []).length > 1 || ((state.messages || [])[0]?.text && state.messages[0].text !== DEFAULT_MSG_TEXT);
+      return memDiff || histDiff || msgDiff;
+    }
 
-      if (!supabaseClient) {
-        showToast("Supabase keys missing — Guest mode me open ho raha hai");
-        return enterAsGuest(email.split("@")[0]);
-      }
+    function buildBackupPayloadObject() {
+      // Strictly NEVER include Gemini API key or OAuth tokens in any backup payload!
+      return {
+        schema: "talim_backup_v1",
+        exportedAt: new Date().toISOString(),
+        email: (driveStatus && driveStatus.email) || (currentUser && currentUser.email) || "",
+        profile: {
+          name: state.profile?.name || "Taleem",
+          location: state.profile?.location || "India",
+          bio: state.profile?.bio || ""
+        },
+        preferences: {
+          theme: state.theme || "crimson",
+          preferredModel: TALIM_CONFIG.GEMINI_MODEL || "gemini-3.5-flash-lite",
+          voiceGender: typeof voiceGender === "string" ? voiceGender : "male",
+          webGroundingMode: typeof webGroundingMode === "string" ? webGroundingMode : "auto",
+          githubRepo: localStorage.getItem("talim_ai_github_repo") || ""
+        },
+        memories: Array.isArray(state.memories) ? state.memories.slice(0, 200) : [],
+        history: Array.isArray(state.history) ? state.history.slice(0, 100) : [],
+        messages: Array.isArray(state.messages) ? state.messages.filter(m => !m._streaming).slice(-120).map(m => ({
+          role: m.role === "user" ? "user" : "ai",
+          text: String(m.text || ""),
+          meta: m.meta ? String(m.meta) : "",
+          sources: Array.isArray(m.sources) ? m.sources.slice(0, 4) : []
+        })) : []
+      };
+    }
+
+    function scheduleLocalAndDriveBackup(reason) {
       try {
-        let res;
-        if (authMode === "login") {
-          res = await supabaseClient.auth.signInWithPassword({ email, password });
-        } else {
-          res = await supabaseClient.auth.signUp({ email, password });
+        const json = JSON.stringify(buildBackupPayloadObject());
+        if (isNativeBridgeLive() && window.AndroidBridge.saveLocalBackupSnapshot) {
+          window.AndroidBridge.saveLocalBackupSnapshot(json);
         }
-        if (res.error) return showToast(res.error.message);
-        currentUser = res.data?.user || res.user;
-        const sess = res.data?.session;
-        if (window.AndroidBridge && sess) {
-          if (window.AndroidBridge.syncSupabaseSessionFull) {
-            window.AndroidBridge.syncSupabaseSessionFull(
-              sess.access_token || "",
-              sess.refresh_token || "",
-              sess.expires_at ? sess.expires_at * 1000 : (Date.now() + 3600000),
-              currentUser?.id || "",
-              currentUser?.email || ""
-            );
-          } else if (window.AndroidBridge.syncSupabaseSession) {
-            window.AndroidBridge.syncSupabaseSession(sess.access_token || "", currentUser?.id || "");
+        clearTimeout(_backupDebounceTimer);
+        if (isNativeBridgeLive() && driveStatus && driveStatus.signedIn && window.AndroidBridge.backupNowToDriveAsync) {
+          _backupDebounceTimer = setTimeout(() => {
+            window.AndroidBridge.backupNowToDriveAsync(JSON.stringify(buildBackupPayloadObject()));
+          }, 15000);
+        }
+      } catch (e) {}
+    }
+
+    function drainNativeOrbLogs() {
+      if (!isNativeBridgeLive() || !window.AndroidBridge.drainOrbLogsJson) return;
+      try {
+        const list = JSON.parse(window.AndroidBridge.drainOrbLogsJson() || "[]");
+        if (Array.isArray(list) && list.length) {
+          const texts = list.map(item => String(item.text || "").trim()).filter(Boolean).reverse();
+          if (texts.length) {
+            state.history = [...new Set([...texts, ...(state.history || [])])].slice(0, 30);
+            saveLocalState();
+            renderHistory();
+            scheduleLocalAndDriveBackup("orb_logs");
           }
         }
-        updateAccountEmailUI(currentUser?.email || "");
-        showToast("Login successful!");
-        await syncFromSupabase();
-        goScreen("screen-home");
-      } catch (e) {
-        showToast("Auth error: " + e.message);
+      } catch (e) {}
+    }
+
+    function formatBytesCompact(bytes) {
+      const b = Number(bytes || 0);
+      if (!b) return "0 B";
+      if (b < 1024) return b + " B";
+      return (b / 1024).toFixed(1) + " KB";
+    }
+
+    function updateDriveStatusUI(st) {
+      if (st && typeof st === "object") driveStatus = { ...driveStatus, ...st };
+      const statusLabel = driveStatus.status || (driveStatus.signedIn ? "Drive Connected" : "Local Only");
+      const badge = document.getElementById("drive-status-badge");
+      if (badge) {
+        badge.textContent = statusLabel;
+        badge.style.borderColor = statusLabel === "Drive Connected"
+          ? "rgba(34,197,94,0.6)"
+          : (statusLabel === "Sync Error" ? "rgba(255,77,79,0.6)" : "var(--glass-border)");
       }
+      const emailEl = document.getElementById("drive-account-email");
+      const subEl = document.getElementById("prof-sub");
+      const lastEl = document.getElementById("drive-last-backup");
+      const inBtn = document.getElementById("drive-signin-btn");
+      const outBtn = document.getElementById("drive-signout-btn");
+      const loginNote = document.getElementById("login-drive-note");
+
+      if (driveStatus.signedIn && driveStatus.email) {
+        currentUser = { email: driveStatus.email };
+        if (emailEl) emailEl.textContent = "Google: " + driveStatus.email + " (private appDataFolder)";
+        if (subEl) subEl.textContent = driveStatus.email;
+        if (inBtn) inBtn.textContent = "Switch Google Account";
+        if (outBtn) outBtn.style.display = "inline-flex";
+      } else {
+        currentUser = null;
+        if (emailEl) emailEl.textContent = "Not signed in with Google (Local Only).";
+        if (subEl) subEl.textContent = "Local-First · Offline Ready";
+        if (inBtn) inBtn.textContent = "Continue with Google";
+        if (outBtn) outBtn.style.display = "none";
+      }
+      if (lastEl) {
+        if (driveStatus.lastBackupMs > 0) {
+          const dt = new Date(driveStatus.lastBackupMs).toLocaleString();
+          lastEl.textContent = `Last Drive backup: ${dt} (${formatBytesCompact(driveStatus.lastBackupBytes)} gzip)${driveStatus.dirty ? " · Unsynced changes" : ""}`;
+        } else if (driveStatus.lastError) {
+          lastEl.textContent = driveStatus.lastError;
+        } else {
+          lastEl.textContent = driveStatus.hasClientId
+            ? "Ready — sign in or tap Backup Now to sync."
+            : "Local backup active. Add Android OAuth Client ID below to enable Drive sync.";
+        }
+      }
+      if (loginNote && !driveStatus.hasClientId && isNativeBridgeLive()) {
+        loginNote.textContent = "Tip: You can add your Android OAuth Client ID later in Profile → Backup, or Continue Offline now.";
+      }
+    }
+
+    function advanceAfterGoogleStep() {
+      localStorage.setItem("talim_google_onboard_done_v1", "true");
+      if (isNativeBridgeLive() && window.AndroidBridge.markGoogleOnboardDone) {
+        window.AndroidBridge.markGoogleOnboardDone();
+      }
+      if (!isTermsAcceptedLocal()) {
+        openDisclosureModal();
+        return;
+      }
+      if (!hasGeminiKeyConfigured()) {
+        goScreen("screen-api-setup");
+      } else {
+        goScreen("screen-home");
+      }
+    }
+
+    function skipGoogleOnboarding() {
+      renderAll();
+      advanceAfterGoogleStep();
+      showToast("Local-first mode active — review Terms next.");
     }
 
     function enterAsGuest(customName) {
@@ -1864,205 +1983,255 @@
       showToast("Welcome to Talim AI!");
     }
 
-    function updateAccountEmailUI(email) {
-      const el = document.getElementById("sb-account-email");
-      const sub = document.getElementById("prof-sub");
-      if (email) {
-        if (el) el.textContent = "Signed in: " + email + " (Persistent RLS sync ON)";
-        if (sub) sub.textContent = email;
-      } else {
-        if (el) el.textContent = "Not signed in with Google/Gmail.";
-        if (sub) sub.textContent = "Local + Supabase Sync Ready";
-      }
-    }
-
-    function handleGoogleSignIn() {
-      if (isNativeBridgeLive() && window.AndroidBridge.startGoogleSignIn) {
+    function handleGoogleSignIn(fromOnboarding = false) {
+      window._googleSignInFromOnboarding = !!fromOnboarding;
+      if (isNativeBridgeLive() && window.AndroidBridge.startGoogleDriveSignIn) {
         try {
-          const res = JSON.parse(window.AndroidBridge.startGoogleSignIn());
-          if (!res.ok) return showToast(res.error || "Configure Supabase URL & Anon Key in Vault first.");
-          showToast("Opening Google Sign-In in browser...");
+          const res = JSON.parse(window.AndroidBridge.startGoogleDriveSignIn());
+          if (!res.ok) {
+            if (res.needsClientId) {
+              showToast("OAuth Client ID needed — add it in Profile → Backup or continue offline.");
+              if (!fromOnboarding) {
+                const el = document.getElementById("cfg-google-client-id");
+                if (el) el.closest("details").open = true;
+                el?.focus();
+              }
+            } else {
+              showToast(res.error || "Could not launch Google Sign-In.");
+            }
+            return;
+          }
+          showToast("Opening Google Sign-In (drive.appdata scope)...");
         } catch (e) { showToast("Sign-In error: " + e.message); }
         return;
       }
-      if (!supabaseClient) {
-        showToast("Add Supabase URL & Anon Key in Profile Vault first.");
-        return focusVaultField("cfg-sb-url");
-      }
-      supabaseClient.auth.signInWithOAuth({ provider: "google" });
+      showToast("Google Drive Sign-In requires the Android APK (use Export/Import .json in browser).");
     }
 
-    function restoreCloudDataUI() {
-      if (isNativeBridgeLive() && window.AndroidBridge.restoreCloudDataAsync) {
-        showToast("Restoring saved history, memories & settings...");
-        window.AndroidBridge.restoreCloudDataAsync();
-      } else if (supabaseClient && currentUser) {
-        syncFromSupabase().then(() => showToast("Cloud data restored!"));
+    function saveGoogleOAuthClientIdUI() {
+      const val = (document.getElementById("cfg-google-client-id")?.value || "").trim();
+      if (!isNativeBridgeLive() || !window.AndroidBridge.setGoogleOAuthClientId) {
+        return showToast("OAuth Client ID setup requires the Android APK.");
+      }
+      try {
+        const res = JSON.parse(window.AndroidBridge.setGoogleOAuthClientId(val));
+        if (res.drive) updateDriveStatusUI(res.drive);
+        showToast(res.message || (val ? "Google OAuth Client ID saved (encrypted)!" : "Client ID cleared."));
+      } catch (e) {
+        showToast("Save error: " + e.message);
+      }
+    }
+
+    function backupNowUI() {
+      const json = JSON.stringify(buildBackupPayloadObject());
+      if (isNativeBridgeLive() && window.AndroidBridge.backupNowToDriveAsync) {
+        showToast("Backing up locally & to Google Drive...");
+        window.AndroidBridge.backupNowToDriveAsync(json);
       } else {
-        showToast("Sign in with Google/Gmail first.");
+        showToast("Saved in browser localStorage. Use Export Backup (.json) for a file copy.");
       }
     }
 
-    window.onNativeAuthEvent = function(ev) {
-      if (!ev) return;
-      if (ev.signedOut) {
-        currentUser = null;
-        updateAccountEmailUI("");
-        showToast("Signed out (cloud backup safe!)");
+    function restoreFromDriveUI() {
+      if (isNativeBridgeLive() && window.AndroidBridge.restoreFromDriveAsync) {
+        showToast("Checking Drive appDataFolder backup...");
+        window.AndroidBridge.restoreFromDriveAsync(false);
+      } else {
+        showToast("Drive restore requires the Android APK (use Import Backup .json in browser).");
+      }
+    }
+
+    function signOutGoogleDriveUI() {
+      if (isNativeBridgeLive() && window.AndroidBridge.signOutGoogleDriveAsync) {
+        window.AndroidBridge.signOutGoogleDriveAsync();
+      } else {
+        updateDriveStatusUI({ signedIn: false, email: "", status: "Local Only" });
+      }
+    }
+
+    function logoutUser() {
+      signOutGoogleDriveUI();
+      showToast("Signed out — local data remains safe on this phone.");
+    }
+
+    function exportBackupJsonUI() {
+      const json = JSON.stringify(buildBackupPayloadObject(), null, 2);
+      if (isNativeBridgeLive() && window.AndroidBridge.exportBackupJsonToFile) {
+        window.AndroidBridge.exportBackupJsonToFile(json);
         return;
       }
-      const sess = ev.session || (ev.ok && ev.email ? ev : null);
-      if (sess && sess.signedIn) {
-        currentUser = { id: sess.userId, email: sess.email };
-        updateAccountEmailUI(sess.email || "");
-        if (sess.displayName && (!state.profile.name || state.profile.name === "Taleem")) {
-          state.profile.name = sess.displayName;
+      try {
+        const blob = new Blob([json], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `talim-ai-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast("Backup downloaded (.json) ✓");
+      } catch (e) {
+        showToast("Export failed: " + e.message);
+      }
+    }
+
+    function importBackupJsonUI() {
+      if (isNativeBridgeLive() && window.AndroidBridge.importBackupJsonFromFile) {
+        window.AndroidBridge.importBackupJsonFromFile();
+        return;
+      }
+      document.getElementById("browser-import-file")?.click();
+    }
+
+    function handleBrowserImportFile(ev) {
+      const file = ev.target?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || "{}"));
+          promptOrApplyRestore(parsed, "JSON File", false);
+        } catch (e) {
+          showToast("Invalid JSON backup file.");
         }
-        const badge = document.getElementById("cloud-sync-badge");
-        if (badge) badge.textContent = "Signed In" + (sess.pendingCount ? ` (${sess.pendingCount} queued)` : "");
-        const fBtn = document.getElementById("sb-flush-btn");
-        if (fBtn) fBtn.textContent = `Sync Queue (${sess.pendingCount || 0})`;
-        renderProfile();
+        ev.target.value = "";
+      };
+      reader.readAsText(file);
+    }
+
+    function promptOrApplyRestore(payload, sourceLabel, fromLogin) {
+      if (!payload || typeof payload !== "object") return showToast("Invalid backup payload.");
+      pendingRestorePayload = payload;
+      pendingRestoreSource = sourceLabel || "Drive";
+      // Auto-restore immediately on fresh install/empty local data!
+      if (!hasMeaningfulLocalData()) {
+        applyPendingRestore("replace");
+        return;
+      }
+      document.getElementById("restore-modal-source").textContent = pendingRestoreSource;
+      const mCount = Array.isArray(payload.memories) ? payload.memories.length : 0;
+      const hCount = Array.isArray(payload.history) ? payload.history.length : 0;
+      const cCount = Array.isArray(payload.messages) ? payload.messages.length : 0;
+      document.getElementById("restore-modal-desc").textContent =
+        `Found ${cCount} message(s), ${hCount} history item(s), and ${mCount} memor${mCount === 1 ? "y" : "ies"} in ${pendingRestoreSource}. Local data already exists on this phone — choose how to restore:`;
+      document.getElementById("restore-modal")?.classList.add("open");
+    }
+
+    function applyPendingRestore(mode) {
+      document.getElementById("restore-modal")?.classList.remove("open");
+      const p = pendingRestorePayload;
+      pendingRestorePayload = null;
+      if (!p || mode === "keep") {
+        showToast("Kept current local data.");
+        return;
+      }
+      if (p.profile && typeof p.profile === "object") {
+        if (mode === "replace" || !state.profile?.name || state.profile.name === "Taleem") {
+          state.profile.name = p.profile.name || state.profile.name;
+        }
+        if (mode === "replace" || !state.profile?.location) state.profile.location = p.profile.location || state.profile.location;
+        if (mode === "replace" || !state.profile?.bio) state.profile.bio = p.profile.bio || state.profile.bio;
+      }
+      if (p.preferences && typeof p.preferences === "object") {
+        if (p.preferences.theme) state.theme = p.preferences.theme;
+        if (p.preferences.preferredModel) TALIM_CONFIG.GEMINI_MODEL = p.preferences.preferredModel;
+        if (p.preferences.webGroundingMode) {
+          webGroundingMode = p.preferences.webGroundingMode;
+          updateWebGroundingChip();
+        }
+        if (p.preferences.githubRepo) localStorage.setItem("talim_ai_github_repo", p.preferences.githubRepo);
+      }
+      if (mode === "replace") {
+        if (Array.isArray(p.memories)) state.memories = p.memories.filter(Boolean);
+        if (Array.isArray(p.history)) state.history = p.history.filter(Boolean).slice(0, 100);
+        if (Array.isArray(p.messages) && p.messages.length) {
+          state.messages = p.messages.map(m => ({
+            role: m.role === "user" ? "user" : "ai",
+            text: String(m.text || m.content || ""),
+            meta: m.meta ? String(m.meta) : "",
+            sources: Array.isArray(m.sources) ? m.sources : []
+          }));
+        }
+      } else {
+        // Merge (deduped)
+        if (Array.isArray(p.memories)) state.memories = [...new Set([...p.memories.filter(Boolean), ...(state.memories || [])])].slice(0, 200);
+        if (Array.isArray(p.history)) state.history = [...new Set([...p.history.filter(Boolean), ...(state.history || [])])].slice(0, 100);
+        if (Array.isArray(p.messages) && p.messages.length) {
+          const existingKeys = new Set((state.messages || []).map(m => m.role + ":" + m.text));
+          const extra = p.messages
+            .map(m => ({ role: m.role === "user" ? "user" : "ai", text: String(m.text || m.content || ""), meta: m.meta || "", sources: Array.isArray(m.sources) ? m.sources : [] }))
+            .filter(m => m.text && !existingKeys.has(m.role + ":" + m.text));
+          state.messages = [...(state.messages || []), ...extra].slice(-120);
+        }
+      }
+      saveLocalState();
+      renderAll();
+      pushUserContextToNative();
+      scheduleLocalAndDriveBackup("restore");
+      showToast(`Restored from ${pendingRestoreSource} (${mode}) ✓`);
+    }
+
+    window.onNativeGoogleAuthEvent = function(ev) {
+      if (!ev) return;
+      if (ev.signedOut) {
+        updateDriveStatusUI(ev.drive || { signedIn: false, email: "", status: "Local Only" });
+        showToast("Signed out of Google (local data & Drive backup safe).");
+        scheduleAutoRescan("drive_auth");
+        return;
+      }
+      if (ev.ok && ev.drive) {
+        updateDriveStatusUI(ev.drive);
+        showToast("Signed in: " + (ev.drive.email || "Google Drive Connected") + " ✓");
         if (document.getElementById("screen-login")?.classList.contains("active")) {
-          goScreen("screen-home");
+          advanceAfterGoogleStep();
         }
+        scheduleAutoRescan("drive_auth");
       } else if (ev.ok === false && ev.error) {
         showToast(ev.error);
       }
     };
 
-    window.onNativeCloudRestored = function(res) {
-      if (!res || !res.ok) {
-        return showToast(res?.error || "Cloud restore failed.");
-      }
-      if (res.session && res.session.email) {
-        currentUser = { id: res.session.userId, email: res.session.email };
-        updateAccountEmailUI(res.session.email);
-      }
-      if (res.profile) {
-        if (res.profile.display_name) state.profile.name = res.profile.display_name;
-        if (res.profile.location) state.profile.location = res.profile.location;
-        if (res.profile.bio) state.profile.bio = res.profile.bio;
-        if (res.profile.theme) state.theme = res.profile.theme;
-        if (res.profile.preferred_model) TALIM_CONFIG.GEMINI_MODEL = res.profile.preferred_model;
-        if (res.profile.web_grounding_mode) {
-          webGroundingMode = res.profile.web_grounding_mode;
-          updateWebGroundingChip();
-        }
-      }
-      if (Array.isArray(res.memories) && res.memories.length) {
-        state.memories = [...new Set([...res.memories.map(m => m.content).filter(Boolean), ...state.memories])];
-      }
-      if (Array.isArray(res.history) && res.history.length) {
-        state.history = [...new Set([...res.history.map(h => h.prompt).filter(Boolean), ...state.history])].slice(0, 20);
-      }
-      if (Array.isArray(res.messages) && res.messages.length) {
-        state.messages = res.messages.map(m => ({
-          role: m.role === "user" ? "user" : "ai",
-          text: m.content,
-          meta: m.model_used ? `${m.latency_ms || 0}ms · ${m.model_used}` : ""
-        }));
-      }
-      saveLocalState();
-      renderAll();
-      pushUserContextToNative();
-      goScreen("screen-home");
-      showToast(`Cloud restored for ${res.session?.email || "your account"} ✓`);
+    window.onNativeDriveStatus = function(st) {
+      if (st && st.status) updateDriveStatusUI(st);
     };
 
-    async function logoutUser() {
-      if (supabaseClient) { try { await supabaseClient.auth.signOut(); } catch (e) {} }
-      if (isNativeBridgeLive() && window.AndroidBridge.signOutSupabaseAsync) {
-        window.AndroidBridge.signOutSupabaseAsync();
-      } else if (window.AndroidBridge && window.AndroidBridge.syncSupabaseSession) {
-        window.AndroidBridge.syncSupabaseSession("", "");
+    window.onNativeDriveBackupResult = function(res) {
+      if (!res) return;
+      if (res.drive) updateDriveStatusUI(res.drive);
+      if (res.ok) {
+        showToast(`Drive backup synced (${formatBytesCompact(res.compressedBytes)}) ✓`);
+      } else if (res.offline) {
+        showToast("Offline — saved locally, will sync when online.");
+      } else if (res.error) {
+        showToast(res.error);
       }
-      currentUser = null;
-      updateAccountEmailUI("");
-      goScreen("screen-login");
-    }
+    };
 
-    /* =====================================================================
-       SUPABASE CLOUD SYNC (Profile & Memory Table)
-       ===================================================================== */
-    async function syncMemoryToSupabase(text) {
-      if (isNativeBridgeLive() && window.AndroidBridge.saveMemoryCloudAsync) {
-        window.AndroidBridge.saveMemoryCloudAsync(text);
+    window.onNativeDriveRestoreResult = function(res) {
+      if (!res) return;
+      if (!res.ok) {
+        showToast(res.error || "Drive restore failed — using local data.");
         return;
       }
-      if (!supabaseClient || !currentUser) return;
-      try {
-        await supabaseClient.from("talim_memories").insert([{ user_id: currentUser.id, content: text }]);
-      } catch (e) { console.warn(e); }
-    }
-
-    async function syncFromSupabase() {
-      if (!supabaseClient || !currentUser) return;
-      try {
-        const [{ data: prof }, { data: mems }, { data: msgs }] = await Promise.all([
-          supabaseClient.from("talim_profiles").select("*").eq("id", currentUser.id).maybeSingle(),
-          supabaseClient.from("talim_memories").select("content").eq("user_id", currentUser.id).order("created_at", { ascending: false }),
-          supabaseClient.from("talim_messages").select("role,content,model_used,latency_ms").eq("user_id", currentUser.id).order("created_at", { ascending: true }).limit(40)
-        ]);
-        if (prof) {
-          if (prof.display_name) state.profile.name = prof.display_name;
-          if (prof.location) state.profile.location = prof.location;
-          if (prof.bio) state.profile.bio = prof.bio;
-          if (prof.theme) state.theme = prof.theme;
-          if (prof.preferred_model) TALIM_CONFIG.GEMINI_MODEL = prof.preferred_model;
-        }
-        if (mems && mems.length) {
-          state.memories = [...new Set([...mems.map(d => d.content), ...state.memories])];
-        }
-        if (msgs && msgs.length) {
-          state.messages = msgs.map(m => ({
-            role: m.role === "user" ? "user" : "ai",
-            text: m.content,
-            meta: m.model_used ? `${m.latency_ms || 0}ms · ${m.model_used}` : ""
-          }));
-        }
-        saveLocalState();
-        renderAll();
-        pushUserContextToNative();
-      } catch (e) { console.warn(e); }
-    }
-
-    async function syncProfileToSupabase() {
-      const payload = {
-        display_name: state.profile.name,
-        location: state.profile.location,
-        bio: state.profile.bio || "",
-        theme: state.theme,
-        preferred_model: TALIM_CONFIG.GEMINI_MODEL,
-        voice_gender: typeof voiceGender === "string" ? voiceGender : "male",
-        web_grounding_mode: webGroundingMode || "auto"
-      };
-      if (isNativeBridgeLive() && window.AndroidBridge.saveProfileCloudAsync) {
-        window.AndroidBridge.saveProfileCloudAsync(JSON.stringify(payload));
+      if (!res.exists || !res.payload) {
+        if (!res.fromLogin) showToast(res.message || "No previous Drive backup found yet.");
         return;
       }
-      if (!supabaseClient || !currentUser) return;
-      try {
-        await supabaseClient.from("talim_profiles").upsert({ id: currentUser.id, ...payload });
-      } catch (e) { console.warn(e); }
-    }
+      promptOrApplyRestore(res.payload, "Google Drive", !!res.fromLogin);
+    };
 
-    async function syncMessageToSupabase(role, content, modelUsed, latencyMs) {
-      if (isNativeBridgeLive() && window.AndroidBridge.saveMessageCloudAsync) {
-        window.AndroidBridge.saveMessageCloudAsync(role, content, modelUsed || "", latencyMs || 0);
-        return;
+    window.onNativeBackupFileEvent = function(ev) {
+      if (!ev) return;
+      if (ev.type === "export") {
+        showToast(ev.ok ? (ev.message || "Backup exported!") : (ev.message || "Export failed."));
+      } else if (ev.type === "import") {
+        if (!ev.ok || !ev.payload) return showToast(ev.message || "Import cancelled.");
+        try {
+          promptOrApplyRestore(JSON.parse(ev.payload), "JSON File", false);
+        } catch (e) {
+          showToast("Invalid JSON backup file.");
+        }
       }
-      if (!supabaseClient || !currentUser) return;
-      try {
-        await supabaseClient.from("talim_messages").insert([{
-          user_id: currentUser.id,
-          role: role === "user" ? "user" : "ai",
-          content,
-          model_used: modelUsed || null,
-          latency_ms: latencyMs || null
-        }]);
-      } catch (e) { console.warn(e); }
-    }
+    };
 
     /* =====================================================================
        THEMES
@@ -2101,7 +2270,7 @@
       saveLocalState();
       renderProfile();
       pushUserContextToNative();
-      syncProfileToSupabase();
+      scheduleLocalAndDriveBackup("profile");
       showToast("Profile updated!");
     }
 
@@ -2113,7 +2282,7 @@
       inp.value = "";
       saveLocalState();
       renderMemories();
-      syncMemoryToSupabase(val);
+      scheduleLocalAndDriveBackup("memory_add");
       showToast("Memory saved!");
     }
 
@@ -2121,6 +2290,7 @@
       state.memories.splice(idx, 1);
       saveLocalState();
       renderMemories();
+      scheduleLocalAndDriveBackup("memory_delete");
     }
 
     function renderMemories() {
@@ -2226,27 +2396,23 @@
     }
 
     function saveKeysFromUI() {
-      TALIM_CONFIG.GEMINI_API_KEY = document.getElementById("cfg-gemini").value.trim();
-      TALIM_CONFIG.SUPABASE_URL = document.getElementById("cfg-sb-url").value.trim();
-      TALIM_CONFIG.SUPABASE_ANON_KEY = document.getElementById("cfg-sb-key").value.trim();
+      const key = document.getElementById("cfg-gemini").value.trim();
+      if (key.startsWith("Alza")) {
+        return showToast("Typo: 'Alza...' mila — Gemini key 'AIza...' (capital I) se start hoti hai.");
+      }
+      TALIM_CONFIG.GEMINI_API_KEY = key;
+      if (key) window._nativeHasGeminiKey = true;
       const mEl = document.getElementById("cfg-gemini-model");
       if (mEl && mEl.value) TALIM_CONFIG.GEMINI_MODEL = mEl.value;
       localStorage.setItem("talim_ai_keys_v1", JSON.stringify({
         GEMINI_API_KEY: TALIM_CONFIG.GEMINI_API_KEY,
-        GEMINI_MODEL: TALIM_CONFIG.GEMINI_MODEL,
-        SUPABASE_URL: TALIM_CONFIG.SUPABASE_URL,
-        SUPABASE_ANON_KEY: TALIM_CONFIG.SUPABASE_ANON_KEY
+        GEMINI_MODEL: TALIM_CONFIG.GEMINI_MODEL
       }));
       if (window.AndroidBridge && window.AndroidBridge.syncConfig) {
-        window.AndroidBridge.syncConfig(
-          TALIM_CONFIG.GEMINI_API_KEY,
-          TALIM_CONFIG.GEMINI_MODEL,
-          TALIM_CONFIG.SUPABASE_URL,
-          TALIM_CONFIG.SUPABASE_ANON_KEY
-        );
+        window.AndroidBridge.syncConfig(TALIM_CONFIG.GEMINI_API_KEY, TALIM_CONFIG.GEMINI_MODEL);
       }
-      initSupabase();
-      showToast("Keys saved & encrypted in Android Keystore!");
+      scheduleLocalAndDriveBackup("model_pref");
+      showToast("Gemini API key encrypted in Android Keystore!");
       scheduleAutoRescan("settings_save");
     }
 
@@ -2778,7 +2944,7 @@
         window.AndroidBridge.setWebGroundingMode(webGroundingMode);
       }
       showToast("Live Web Grounding: " + webGroundingMode.toUpperCase());
-      syncProfileToSupabase();
+      scheduleLocalAndDriveBackup("grounding_mode");
     }
 
     const _pendingNativeStreams = {};
@@ -2876,7 +3042,7 @@
       inp.value = "";
       state.messages.push({ role: "user", text });
       addHistory(text);
-      syncMessageToSupabase("user", text);
+      saveLocalState();
 
       const aiMsg = { role: "ai", text: "⚡ Thinking...", _streaming: true };
       state.messages.push(aiMsg);
@@ -2896,7 +3062,7 @@
         : (res.offline ? "Offline — check internet" : "");
       saveLocalState();
       renderChat();
-      if (!res.offline) syncMessageToSupabase("ai", aiMsg.text, res.model, res.latencyMs);
+      scheduleLocalAndDriveBackup("chat");
     }
 
     function useHistoryItem(idx) {
@@ -2927,15 +3093,14 @@
       state.history = state.history.slice(0, 15);
       saveLocalState();
       renderHistory();
-      if (isNativeBridgeLive() && window.AndroidBridge.saveHistoryCloudAsync) {
-        window.AndroidBridge.saveHistoryCloudAsync(text, source);
-      }
+      scheduleLocalAndDriveBackup("history");
     }
 
     function clearHistory() {
       state.history = [];
       saveLocalState();
       renderHistory();
+      scheduleLocalAndDriveBackup("history_clear");
     }
 
     function renderHistory() {
@@ -2960,12 +3125,9 @@
       document.getElementById("cfg-gemini").value = TALIM_CONFIG.GEMINI_API_KEY;
       const mEl = document.getElementById("cfg-gemini-model");
       if (mEl) mEl.value = TALIM_CONFIG.GEMINI_MODEL || "gemini-3.5-flash-lite";
-      document.getElementById("cfg-sb-url").value = TALIM_CONFIG.SUPABASE_URL;
-      document.getElementById("cfg-sb-key").value = TALIM_CONFIG.SUPABASE_ANON_KEY;
       const ghEl = document.getElementById("cfg-github-repo");
       if (ghEl) ghEl.value = localStorage.getItem("talim_ai_github_repo") || "";
-      const badge = document.getElementById("cloud-sync-badge");
-      if (badge) badge.textContent = (supabaseClient && currentUser) ? "Connected" : "Local Mode";
+      updateDriveStatusUI(driveStatus);
     }
 
     function renderAll() {
@@ -2992,6 +3154,7 @@
     }
 
     window.onNativeAutoRescan = function(reason) {
+      if (reason === "resume") drainNativeOrbLogs();
       scheduleAutoRescan(reason || "resume");
     };
 
@@ -3022,14 +3185,8 @@
       }
       if (report.screen) renderCapabilitiesBadges(report.screen);
       if (report.voice) updateVoicePackUI(report.voice);
-      if (report.supabase) {
-        const badge = document.getElementById("cloud-sync-badge");
-        if (badge) {
-          const pend = report.supabase.pendingCount || 0;
-          badge.textContent = report.supabase.status + (pend > 0 ? ` (${pend} queued)` : "");
-        }
-        const fBtn = document.getElementById("sb-flush-btn");
-        if (fBtn) fBtn.textContent = `Sync Queue (${report.supabase.pendingCount || 0})`;
+      if (report.backup) {
+        updateDriveStatusUI(report.backup);
       }
 
       const issues = report.issues || [];
@@ -3078,7 +3235,10 @@
         case "build_male_voice": goScreen("screen-profile"); return downloadOrBuildVoicePack("indian_male");
         case "build_female_voice": goScreen("screen-profile"); return downloadOrBuildVoicePack("indian_female");
         case "open_gemini_vault": return focusVaultField("cfg-gemini");
-        case "open_supabase_vault": return focusVaultField("cfg-sb-url");
+        case "open_backup_settings":
+          goScreen("screen-profile");
+          setTimeout(() => document.getElementById("backup-settings-card")?.scrollIntoView({ behavior: "smooth", block: "center" }), 200);
+          return;
         case "request_mic": return callAndroidBridge("requestMicPermission") || openPermissionSettings(ANDROID_PERMISSIONS.find(x => x.key === "microphone"));
         case "open_overlay": return callAndroidBridge("openOverlaySettings") || showToast("APK required for Overlay settings");
         case "start_orb": return toggleFloatingOrb();
@@ -3117,13 +3277,7 @@
       } else if (!gk.startsWith("AIza") || gk.length < 30) {
         issues.push({ category: "API Key", status: "Format Warning", severity: "warning", label: "Unusual Gemini key format (expected AIza...).", fixType: "open_gemini_vault", fixLabel: "Fix Key" });
       }
-      const su = (TALIM_CONFIG.SUPABASE_URL || "").trim();
-      const sk = (TALIM_CONFIG.SUPABASE_ANON_KEY || "").trim();
-      if (!su || !sk) {
-        issues.push({ category: "Supabase", status: "Missing", severity: "warning", label: "Supabase URL or Anon Key missing.", fixType: "open_supabase_vault", fixLabel: "Configure" });
-      } else if (!su.startsWith("https://")) {
-        issues.push({ category: "Supabase", status: "Invalid URL", severity: "error", label: "Supabase URL must start with https://", fixType: "open_supabase_vault", fixLabel: "Fix URL" });
-      }
+      // Local-first backup needs no Supabase credentials!
       issues.push({ category: "Bridge", status: "Browser Mode", severity: "warning", label: "Native AndroidBridge not attached — install the APK for live Accessibility & TTS Pack checks.", fixType: "", fixLabel: "APK Only" });
 
       const report = {
@@ -3144,46 +3298,7 @@
       });
     }
 
-    /* =====================================================================
-       SUPABASE HISTORY PUSH / PULL + GITHUB REF
-       ===================================================================== */
-    async function syncHistoryToSupabase() {
-      if (!supabaseClient || !currentUser) return showToast("Pehle Supabase account se Login karo");
-      try {
-        const rows = state.history.map(h => ({ user_id: currentUser.id, prompt: h }));
-        if (!rows.length) return showToast("Sync karne ke liye history khali hai");
-        const { error } = await supabaseClient.from("talim_history").insert(rows);
-        if (error) return showToast("History sync error: " + error.message);
-        document.getElementById("cloud-sync-badge").textContent = "Synced ✓";
-        showToast("History pushed to Supabase!");
-      } catch (e) {
-        showToast("Sync failed: " + e.message);
-      }
-    }
-
-    async function pullHistoryFromSupabase() {
-      if (!supabaseClient || !currentUser) return showToast("Pehle Supabase account se Login karo");
-      try {
-        const { data, error } = await supabaseClient
-          .from("talim_history")
-          .select("prompt")
-          .eq("user_id", currentUser.id)
-          .order("created_at", { ascending: false })
-          .limit(12);
-        if (error) return showToast("Pull error: " + error.message);
-        if (data && data.length) {
-          state.history = [...new Set([...data.map(d => d.prompt), ...state.history])].slice(0, 12);
-          saveLocalState();
-          renderHistory();
-          document.getElementById("cloud-sync-badge").textContent = "Synced ✓";
-          showToast("History pulled from Supabase!");
-        } else {
-          showToast("Supabase me koi history nahi mili");
-        }
-      } catch (e) {
-        showToast("Pull failed: " + e.message);
-      }
-    }
+    /* GitHub Repo Reference & Native Defaults */
 
     function saveGithubRepoRef() {
       const val = document.getElementById("cfg-github-repo").value.trim();
@@ -3226,20 +3341,15 @@
       if (!window.AndroidBridge || !window.AndroidBridge.getStoredConfigDefaultsJson) return;
       try {
         const d = JSON.parse(window.AndroidBridge.getStoredConfigDefaultsJson());
-        if (d.supabaseUrl && !TALIM_CONFIG.SUPABASE_URL) TALIM_CONFIG.SUPABASE_URL = d.supabaseUrl;
-        if (d.supabaseAnonKey && !TALIM_CONFIG.SUPABASE_ANON_KEY) TALIM_CONFIG.SUPABASE_ANON_KEY = d.supabaseAnonKey;
+        if (d.hasGeminiKey) window._nativeHasGeminiKey = true;
         if (d.geminiModel) TALIM_CONFIG.GEMINI_MODEL = d.geminiModel;
         if (d.githubRepo) localStorage.setItem("talim_ai_github_repo", d.githubRepo);
+        if (d.driveStatus) updateDriveStatusUI(d.driveStatus);
         const vt = document.getElementById("vision-screen-toggle");
         if (vt && typeof d.useVisionScreen === "boolean") vt.checked = d.useVisionScreen;
       } catch (e) {}
       if (TALIM_CONFIG.GEMINI_API_KEY && window.AndroidBridge.syncConfig) {
-        window.AndroidBridge.syncConfig(
-          TALIM_CONFIG.GEMINI_API_KEY,
-          TALIM_CONFIG.GEMINI_MODEL,
-          TALIM_CONFIG.SUPABASE_URL,
-          TALIM_CONFIG.SUPABASE_ANON_KEY
-        );
+        window.AndroidBridge.syncConfig(TALIM_CONFIG.GEMINI_API_KEY, TALIM_CONFIG.GEMINI_MODEL);
       }
       pushUserContextToNative();
       window.refreshNativeStatus();
@@ -3419,11 +3529,10 @@
       if (!k) return showToast("Google / Gemini API key enter karo.");
       if (k.startsWith("Alza")) return showToast("Typo detected: 'Alza...' ki jagah 'AIza...' (capital I) daalo.");
       TALIM_CONFIG.GEMINI_API_KEY = k;
+      window._nativeHasGeminiKey = true;
       localStorage.setItem("talim_ai_keys_v1", JSON.stringify({
         GEMINI_API_KEY: TALIM_CONFIG.GEMINI_API_KEY,
-        GEMINI_MODEL: TALIM_CONFIG.GEMINI_MODEL,
-        SUPABASE_URL: TALIM_CONFIG.SUPABASE_URL,
-        SUPABASE_ANON_KEY: TALIM_CONFIG.SUPABASE_ANON_KEY
+        GEMINI_MODEL: TALIM_CONFIG.GEMINI_MODEL
       }));
       if (isNativeBridgeLive() && window.AndroidBridge.saveGeminiApiKey) {
         try {
@@ -3433,8 +3542,14 @@
       }
       renderProfile();
       goScreen("screen-home");
-      maybeShowDisclosure();
-      showToast("API key saved securely!");
+      showToast("Gemini API key encrypted & saved ✓");
+      scheduleAutoRescan("settings_save");
+    }
+
+    function skipApiKeyOnboarding() {
+      renderProfile();
+      goScreen("screen-home");
+      showToast("Add your Gemini API key anytime in Profile Vault.");
     }
 
     function isTermsAcceptedLocal() {
@@ -3459,6 +3574,11 @@
       }
       document.getElementById("disclosure-modal")?.classList.remove("open");
       showToast("Terms & Permissions Disclosure accepted ✓");
+      if (!hasGeminiKeyConfigured()) {
+        goScreen("screen-api-setup");
+      } else {
+        goScreen("screen-home");
+      }
       scheduleAutoRescan("terms");
     }
 
@@ -3606,71 +3726,49 @@
       if (!callAndroidBridge("openInstallTtsData")) showToast("Voice install requires Android APK.");
     }
 
-    window.onNativeSupabaseStatus = function(res) {
-      const badge = document.getElementById("cloud-sync-badge");
-      if (badge) {
-        const pend = res.pendingCount || 0;
-        badge.textContent = (res.status || "Local Mode") + (pend > 0 ? ` (${pend} queued)` : "");
-      }
-      showToast("Supabase: " + (res.status || "Check failed") + (res.detail ? " — " + res.detail : ""));
-      scheduleAutoRescan("supabase_test");
-    };
-
-    window.onNativeSupabaseQueue = function(res) {
-      const fBtn = document.getElementById("sb-flush-btn");
-      if (fBtn) fBtn.textContent = `Sync Queue (${res.remaining || 0})`;
-      showToast(res.ok ? `Synced ${res.flushed || 0} queued item(s)` : (res.error || "Queue sync paused"));
-    };
-
-    function testSupabaseConnectionUI() {
-      if (isNativeBridgeLive() && window.AndroidBridge.testSupabaseConnectionAsync) {
-        window.AndroidBridge.testSupabaseConnectionAsync();
-      } else {
-        showToast("Native connection check requires APK (checking format via Scan Now).");
-        runSelfScan({ verifyNetwork: false });
-      }
-    }
-
-    function flushSupabaseQueueUI() {
-      if (isNativeBridgeLive() && window.AndroidBridge.flushSupabaseQueueAsync) {
-        window.AndroidBridge.flushSupabaseQueueAsync();
-      } else {
-        showToast("Offline queue flush requires Android APK.");
-      }
-    }
-
-    // Boot
+    // Boot (Step 1 Google -> Step 2 Terms Disclosure -> Step 3 Gemini API Key -> Home)
     loadLocalState();
     loadVoicePrefs();
     loadNativeDefaults();
-    initSupabase();
     renderAll();
     if (isNativeBridgeLive()) {
       try {
+        drainNativeOrbLogs();
         const vs = JSON.parse(window.AndroidBridge.getVoiceStatusJson());
         window.onNativePlaybackState(vs);
-        const vpUrlEl = document.getElementById("cfg-voice-pack-url");
         const defs = JSON.parse(window.AndroidBridge.getStoredConfigDefaultsJson());
+        if (defs.hasGeminiKey) window._nativeHasGeminiKey = true;
+        if (defs.driveStatus) updateDriveStatusUI(defs.driveStatus);
         if (window.AndroidBridge.getProfilePhotoDataUrl) {
           applyProfileAvatar(window.AndroidBridge.getProfilePhotoDataUrl());
         }
-        const fBtn = document.getElementById("sb-flush-btn");
-        if (fBtn) fBtn.textContent = `Sync Queue (${defs.pendingSyncCount || 0})`;
         if (defs.webGroundingMode) { webGroundingMode = defs.webGroundingMode; updateWebGroundingChip(); }
         const obKey = document.getElementById("onboard-gemini-key");
         if (obKey && TALIM_CONFIG.GEMINI_API_KEY) obKey.value = TALIM_CONFIG.GEMINI_API_KEY;
         const wb = document.getElementById("wake-session-badge");
         if (wb) wb.textContent = defs.wakeSessionState === "ACTIVE_SESSION" ? "🟢 ACTIVE_SESSION" : (defs.wakeModeEnabled ? "STANDBY (Listening 'Talim')" : "STANDBY");
-        if (defs.hasGeminiKey || (defs.authSession && defs.authSession.signedIn)) {
-          if (defs.authSession && defs.authSession.signedIn) {
-            currentUser = { id: defs.authSession.userId, email: defs.authSession.email };
-            updateAccountEmailUI(defs.authSession.email || "");
-          }
+
+        if (defs.hasGeminiKey) {
           goScreen("screen-home");
           if (!defs.termsAccepted) openDisclosureModal();
+        } else if (defs.googleOnboardDone && defs.termsAccepted) {
+          goScreen("screen-api-setup");
+        } else if (defs.googleOnboardDone || (defs.driveStatus && defs.driveStatus.signedIn)) {
+          openDisclosureModal();
         }
+        // Snapshot local state immediately so local_state_backup.json stays fresh
+        scheduleLocalAndDriveBackup("boot");
       } catch (e) {}
       setTimeout(() => runSelfScan({ verifyNetwork: false, silent: true }), 450);
+    } else {
+      updateDriveStatusUI({ status: "Local Only", signedIn: false });
+      const gDone = localStorage.getItem("talim_google_onboard_done_v1") === "true";
+      if (hasGeminiKeyConfigured()) {
+        goScreen("screen-home");
+        if (!isTermsAcceptedLocal()) openDisclosureModal();
+      } else if (gDone && isTermsAcceptedLocal()) {
+        goScreen("screen-api-setup");
+      }
     }
   </script>
 </body>

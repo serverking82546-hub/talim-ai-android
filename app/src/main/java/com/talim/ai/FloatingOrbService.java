@@ -58,7 +58,7 @@ public class FloatingOrbService extends Service {
     private VoicePackManager voicePack;
     private VoiceController voice;
     private CameraVisionController cameraVision;
-    private SupabaseSyncClient supabase;
+    private DriveBackupManager drive;
     private ScreenAgentController agent;
 
     private boolean expanded = false;
@@ -77,8 +77,8 @@ public class FloatingOrbService extends Service {
         voicePack = new VoicePackManager(this, prefs);
         voice = new VoiceController(this, prefs, voicePack);
         cameraVision = new CameraVisionController(this);
-        supabase = new SupabaseSyncClient(prefs);
-        agent = new ScreenAgentController(gemini, device, prefs, supabase);
+        drive = new DriveBackupManager(this, prefs);
+        agent = new ScreenAgentController(gemini, device, prefs, drive);
 
         voice.setPlaybackStateListener(state -> mainHandler.post(() -> updateNotification(state)));
 
@@ -375,7 +375,7 @@ public class FloatingOrbService extends Service {
             if (reply.ok) {
                 showStatus(reply.text + " (" + reply.latencyMs + "ms)");
                 voice.speak(reply.text);
-                supabase.logHistoryAsync("Read screen: " + snap.packageName, "orb");
+                drive.appendOrbLog("Read screen: " + snap.packageName, "orb");
             } else {
                 showStatus(reply.error);
                 voice.speak(reply.error);
@@ -399,7 +399,7 @@ public class FloatingOrbService extends Service {
 
     private void handleVoiceIntent(String text) {
         String q = text.toLowerCase();
-        supabase.logHistoryAsync(text, "orb");
+        drive.appendOrbLog(text, "orb");
 
         if (VoiceController.isDismissCommand(text)) {
             voice.forceExitActiveSession();

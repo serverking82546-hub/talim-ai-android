@@ -27,15 +27,15 @@ public class ScreenAgentController {
     private final GeminiClient gemini;
     private final DeviceController device;
     private final SecurePrefs prefs;
-    private final SupabaseSyncClient supabase;
+    private final DriveBackupManager drive;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private Thread worker;
 
-    public ScreenAgentController(GeminiClient gemini, DeviceController device, SecurePrefs prefs, SupabaseSyncClient supabase) {
+    public ScreenAgentController(GeminiClient gemini, DeviceController device, SecurePrefs prefs, DriveBackupManager drive) {
         this.gemini = gemini;
         this.device = device;
         this.prefs = prefs;
-        this.supabase = supabase;
+        this.drive = drive;
     }
 
     public boolean isRunning() { return running.get(); }
@@ -71,7 +71,7 @@ public class ScreenAgentController {
 
                     TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
                     if (snap.sensitive && step > 1) {
-                        supabase.logAgentStepAsync(goal, step, "guard_pause", snap.sensitiveReason, snap.packageName, "paused");
+                        drive.appendOrbLog("[Agent Guard] Paused on " + snap.packageName + ": " + snap.sensitiveReason, "agent");
                         finish(callback, false, "Safety guard paused: " + snap.sensitiveReason + ". Please complete manually.");
                         return;
                     }
@@ -109,18 +109,18 @@ public class ScreenAgentController {
 
                     if (action.equals("done")) {
                         if (callback != null) callback.onStep(step, action, statusReply, reply.latencyMs);
-                        supabase.logAgentStepAsync(goal, step, action, thought, snap.packageName, "done");
+                        drive.appendOrbLog("[Agent Done] " + goal + " -> " + statusReply, "agent");
                         finish(callback, true, statusReply.isEmpty() ? "Task complete ho gaya!" : statusReply);
                         return;
                     }
                     if (action.equals("ask_user")) {
-                        supabase.logAgentStepAsync(goal, step, action, thought, snap.packageName, "paused");
+                        drive.appendOrbLog("[Agent Pause] " + goal + " -> " + statusReply, "agent");
                         finish(callback, false, "User confirmation needed: " + statusReply);
                         return;
                     }
 
                     if (snap.sensitive && !action.equals("open_app") && !action.equals("home") && !action.equals("back")) {
-                        supabase.logAgentStepAsync(goal, step, "guard_pause", snap.sensitiveReason, snap.packageName, "paused");
+                        drive.appendOrbLog("[Agent Guard] Paused on " + snap.packageName + ": " + snap.sensitiveReason, "agent");
                         finish(callback, false, "Safety guard paused: " + snap.sensitiveReason + ". Please complete manually.");
                         return;
                     }
@@ -133,7 +133,7 @@ public class ScreenAgentController {
                     }
 
                     if (callback != null) callback.onStep(step, action, stepNote + " [" + outcome + "]", reply.latencyMs);
-                    supabase.logAgentStepAsync(goal, step, action, thought + " | " + outcome, snap.packageName, outcome.startsWith("OK") ? "ok" : "warn");
+                    drive.appendOrbLog("[Agent] " + action + " -> " + outcome, "agent");
                     stepHistory.add(action + (idx >= 0 ? "[" + idx + "]" : "") + (!textArg.isEmpty() ? " '" + textArg + "'" : "") + " -> " + outcome);
 
                     long waitMs = action.equals("open_app") ? 1400 : (action.equals("wait") ? 1100 : 750);
