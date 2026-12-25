@@ -11,9 +11,9 @@ import org.json.JSONObject;
 
 /**
  * Guarded @JavascriptInterface for Talim AI v1.4.0:
- * - Local-First storage + Google Sign-In & private Drive appDataFolder backup/restore (OAuth 2.0 PKCE)
+ * - Local-First storage + optional Supabase Auth and Google Drive appDataFolder backup/restore
  * - Manual JSON Export/Import via Android SAF
- * - Onboarding flow: Google Sign-In (optional) -> Terms/Permissions Disclosure -> Gemini API Key only
+ * - Onboarding flow: local profile (optional account) -> Terms/Permissions -> Gemini API Key
  * - Gallery avatar photo picker (app-private square crop)
  * - Dual Indian Male / Indian Female downloadable voice packs (cancel/retry/SHA-256)
  * - Single-frame Camera2 vision ("batao tum kya dekh rahe ho") with privacy indicator
@@ -32,12 +32,13 @@ public class AndroidBridge {
     private final CameraVisionController cameraVision;
     private final DriveBackupManager drive;
     private final DiagnosticEngine diagnostics;
+    private final SupabaseAuthManager supabaseAuth;
 
     public AndroidBridge(
             MainActivity activity, WebView webView, SecurePrefs prefs, DeviceController device,
             GeminiClient gemini, ScreenAgentController agent, VoiceController voice,
             VoicePackManager voicePack, CameraVisionController cameraVision,
-            DriveBackupManager drive, DiagnosticEngine diagnostics
+            DriveBackupManager drive, DiagnosticEngine diagnostics, SupabaseAuthManager supabaseAuth
     ) {
         this.activity = activity;
         this.webView = webView;
@@ -50,6 +51,7 @@ public class AndroidBridge {
         this.cameraVision = cameraVision;
         this.drive = drive;
         this.diagnostics = diagnostics;
+        this.supabaseAuth = supabaseAuth;
     }
 
     private void emitJs(String fnName, String jsonArg) {
@@ -270,6 +272,44 @@ public class AndroidBridge {
         try { return drive.getStatusJson().toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
+    @JavascriptInterface public String getSupabaseAuthStatusJson() {
+        try { return supabaseAuth.getStatusJson().toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public void setActiveScreen(String screenId) {
+        activity.setCurrentUiScreen(screenId);
+    }
+
+    @JavascriptInterface public String configureSupabaseAuth(String url, String anonKey) {
+        try { return supabaseAuth.configure(url, anonKey).toString(); } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public void submitSupabaseAuth(String mode, String email, String password, String displayName) {
+        new Thread(() -> {
+            JSONObject result = "signup".equalsIgnoreCase(mode)
+                    ? supabaseAuth.signUp(email, password, displayName)
+                    : supabaseAuth.signIn(email, password);
+            emitJs("onNativeSupabaseAuthEvent", result.toString());
+        }, "TalimSupabaseAuth").start();
+    }
+
+    @JavascriptInterface public String startSupabaseGoogleOAuth() {
+        try {
+            JSONObject result = supabaseAuth.buildGoogleOAuthUrl();
+            if (!result.optBoolean("ok", false)) return result.toString();
+            if (!device.openUrlInBrowser(result.optString("authUrl"))) {
+                return errJson("Could not open browser for Supabase Google sign-in.");
+            }
+            return new JSONObject().put("ok", true).put("redirectUri", SupabaseAuthManager.REDIRECT_URI).toString();
+        } catch (Throwable t) {
+            return errJson(t.getMessage());
+        }
+    }
+
+    @JavascriptInterface public void signOutSupabaseAsync() {
+        new Thread(() -> emitJs("onNativeSupabaseAuthEvent", supabaseAuth.signOut().toString()), "TalimSupabaseSignOut").start();
+    }
+
     @JavascriptInterface public void testDriveConnectionAsync() {
         new Thread(() -> {
             try { emitJs("onNativeDriveStatus", drive.testDriveConnection().toString()); }
@@ -414,13 +454,35 @@ public class AndroidBridge {
     @JavascriptInterface public boolean startFloatingOrb() {
         try {
             if (!device.isOverlayGranted()) { device.openOverlaySettings(); return false; }
+            if (!device.hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                activity.requestRuntimePermissions();
+                return false;
+            }
             Intent i = new Intent(activity, FloatingOrbService.class);
+            i.setAction(FloatingOrbService.ACTION_START_VOICE_CONTROL);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) activity.startForegroundService(i);
             else activity.startService(i);
             return true;
-        } catch (Throwable t) { return false; }
+        } catch (Throwable t) {
+            android.util.Log.e("TalimBridge", "Could not start floating screen control", t);
+            try {
+                emitJs("onNativeScreenControlError", new JSONObject().put("error",
+                        "Could not start Screen Control: " + t.getMessage()).toString());
+            } catch (Exception ignored) {}
+            return false;
+        }
     }
-    @JavascriptInterface public void stopFloatingOrb() { try { activity.stopService(new Intent(activity, FloatingOrbService.class)); } catch (Throwable ignored) {} }
+    @JavascriptInterface public void stopFloatingOrb() {
+        try {
+            activity.stopService(new Intent(activity, FloatingOrbService.class));
+        } catch (Throwable t) {
+            android.util.Log.e("TalimBridge", "Could not stop floating screen control", t);
+            try {
+                emitJs("onNativeScreenControlError", new JSONObject().put("error",
+                        "Could not stop Screen Control: " + t.getMessage()).toString());
+            } catch (Exception ignored) {}
+        }
+    }
     @JavascriptInterface public void setBackgroundMicEnabled(String en) { setWakeModeEnabled("true".equalsIgnoreCase(en)); }
     @JavascriptInterface public void onWebViewBackgrounded(String bg) {}
 
@@ -593,7 +655,21 @@ public class AndroidBridge {
         });
     }
 
-    @JavascriptInterface public void setWakeModeEnabled(boolean enabled) { voice.setWakeModeEnabled(enabled); }
+    @JavascriptInterface public boolean setWakeModeEnabled(boolean enabled) {
+        if (enabled) return startFloatingOrb();
+        if (FloatingOrbService.isRunning()) {
+            try {
+                activity.startService(new Intent(activity, FloatingOrbService.class)
+                        .setAction(FloatingOrbService.ACTION_STOP_VOICE_CONTROL));
+                return true;
+            } catch (Throwable t) {
+                android.util.Log.e("TalimBridge", "Could not change hands-free voice state", t);
+                return false;
+            }
+        }
+        voice.setWakeModeEnabled(false);
+        return true;
+    }
     @JavascriptInterface public String getWakeSessionState() { return voice.getSessionState(); }
     @JavascriptInterface public void exitWakeSession() { voice.forceExitActiveSession(); }
 

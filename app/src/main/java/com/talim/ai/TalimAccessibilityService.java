@@ -245,9 +245,16 @@ public class TalimAccessibilityService extends AccessibilityService {
         return getInstance() != null;
     }
 
+    public static String getCurrentForegroundPackage() {
+        if (getInstance() == null) return "Unavailable (accessibility disconnected)";
+        return lastPackage.isEmpty() ? "Unknown" : lastPackage;
+    }
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        lastPackage = "";
+        lastClass = "";
         gestureThread = new HandlerThread("TalimGestureThread");
         gestureThread.start();
         gestureHandler = new Handler(gestureThread.getLooper());
@@ -267,13 +274,12 @@ public class TalimAccessibilityService extends AccessibilityService {
         if (event == null) return;
         CharSequence pkg = event.getPackageName();
         CharSequence cls = event.getClassName();
-        if (pkg != null && pkg.length() > 0) {
+        if (pkg != null && pkg.length() > 0
+                && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             String p = pkg.toString();
-            if (!p.equals(getPackageName()) || event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                lastPackage = p;
-                if (cls != null) lastClass = cls.toString();
-                lastUpdateMs = System.currentTimeMillis();
-            }
+            lastPackage = p;
+            if (cls != null) lastClass = cls.toString();
+            lastUpdateMs = System.currentTimeMillis();
         }
     }
 

@@ -22,6 +22,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Test sign-up validation and auth error handling
+        run: node --test tools/test-auth-validation.test.js
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -43,6 +46,8 @@ jobs:
         env:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID || vars.GOOGLE_OAUTH_CLIENT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
           : > local.properties
@@ -58,6 +63,12 @@ jobs:
           if [ -n "$GEMINI_API_KEY" ]; then
             echo "GEMINI_API_KEY=$GEMINI_API_KEY" >> local.properties
             echo "Gemini API Key: injected from secret (value not logged)."
+          fi
+          if [ -n "$SUPABASE_URL" ]; then
+            echo "SUPABASE_URL=$SUPABASE_URL" >> local.properties
+          fi
+          if [ -n "$SUPABASE_ANON_KEY" ]; then
+            echo "SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY" >> local.properties
           fi
 
       - name: Decode optional persistent signing keystore

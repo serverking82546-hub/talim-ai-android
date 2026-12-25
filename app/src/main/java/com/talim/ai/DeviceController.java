@@ -568,6 +568,8 @@ public class DeviceController {
             j.put("contacts", hasPermission(Manifest.permission.READ_CONTACTS));
             j.put("alarms", isExactAlarmGranted());
             j.put("orb_running", FloatingOrbService.isRunning());
+            j.put("voice_control_enabled", FloatingOrbService.isVoiceControlEnabled());
+            j.put("foreground_package", TalimAccessibilityService.getCurrentForegroundPackage());
             j.put("screenshot_capable", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
 
             JSONObject caps = TalimAccessibilityService.getCapabilitiesReport(this);

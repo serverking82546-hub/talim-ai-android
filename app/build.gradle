@@ -26,6 +26,8 @@ android {
 
         buildConfigField 'String', 'DEFAULT_GOOGLE_OAUTH_CLIENT_ID', "\"${cfgProp('GOOGLE_OAUTH_CLIENT_ID')}\""
         buildConfigField 'String', 'DEFAULT_GEMINI_API_KEY', "\"${cfgProp('GEMINI_API_KEY')}\""
+        buildConfigField 'String', 'DEFAULT_SUPABASE_URL', "\"${cfgProp('SUPABASE_URL')}\""
+        buildConfigField 'String', 'DEFAULT_SUPABASE_ANON_KEY', "\"${cfgProp('SUPABASE_ANON_KEY')}\""
     }
 
     buildFeatures {
