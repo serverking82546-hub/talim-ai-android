@@ -1122,7 +1122,54 @@
         <div style="font-size:10.5px; color:var(--text-secondary); margin-top:9px; text-align:center; line-height:1.35;">
           Zero login wall · No Google account or cloud server required.
         </div>
+        <button class="glass-btn" style="width:100%; margin-top:9px; font-size:12px;" onclick="openAuthPage('signup', 'screen-login')">Optional Supabase account / Sign Up</button>
       </div>
+    </section>
+
+    <section id="screen-auth" class="screen">
+      <div class="voice-header" style="margin-bottom:14px;">
+        <button class="icon-circle" onclick="closeAuthPage()" aria-label="Back">←</button>
+        <h3 id="auth-title">Create account</h3>
+        <span class="badge-pill">Optional</span>
+      </div>
+      <p style="font-size:12px; color:var(--text-secondary); line-height:1.45; margin-bottom:12px;">
+        Sign-in is optional. Your local profile and Google Drive backup remain separate from this Supabase account.
+      </p>
+      <div class="glass" style="padding:16px; margin-bottom:12px;">
+        <div id="auth-status" role="status" aria-live="polite" style="display:none; padding:9px 11px; border-radius:11px; font-size:12px; line-height:1.4; margin-bottom:10px;"></div>
+        <form id="supabase-auth-form" onsubmit="submitSupabaseAuth(event)" novalidate>
+          <div class="input-group" id="auth-name-group">
+            <label for="auth-display-name">Name</label>
+            <input id="auth-display-name" class="glass-input" type="text" maxlength="80" autocomplete="name" placeholder="Your name" />
+          </div>
+          <div class="input-group">
+            <label for="auth-email">Email</label>
+            <input id="auth-email" class="glass-input" type="email" inputmode="email" autocomplete="email" maxlength="254" required placeholder="you@example.com" />
+          </div>
+          <div class="input-group">
+            <label for="auth-password">Password</label>
+            <input id="auth-password" class="glass-input" type="password" autocomplete="new-password" required placeholder="At least 8 characters" />
+          </div>
+          <button id="auth-submit-btn" class="glass-btn primary" style="width:100%;" type="submit">Create account</button>
+        </form>
+        <button id="auth-mode-toggle" class="glass-btn" style="width:100%; margin-top:8px;" onclick="toggleAuthMode()">Already have an account? Sign in</button>
+        <button class="glass-btn" style="width:100%; margin-top:8px;" onclick="startSupabaseGoogleOAuth()">Continue with Google (Supabase account)</button>
+      </div>
+      <details id="supabase-project-setup" class="glass" style="padding:13px 15px; margin-bottom:12px;">
+        <summary style="font-size:12px; font-weight:700; cursor:pointer;">Supabase project setup</summary>
+        <p style="font-size:11px; color:var(--text-secondary); line-height:1.4; margin:9px 0;">
+          Use your HTTPS Project URL and public anon/publishable key only. Never enter a service_role key.
+        </p>
+        <div class="input-group">
+          <label for="supabase-project-url">Project URL</label>
+          <input id="supabase-project-url" class="glass-input" type="url" autocomplete="url" placeholder="https://project-ref.supabase.co" />
+        </div>
+        <div class="input-group">
+          <label for="supabase-anon-key">Anon / publishable key</label>
+          <input id="supabase-anon-key" class="glass-input" type="password" autocomplete="off" placeholder="sb_publishable_… or anon JWT" />
+        </div>
+        <button class="glass-btn" style="width:100%;" onclick="saveSupabaseAuthConfig()">Save account configuration</button>
+      </details>
     </section>
 
     <!-- ================================================================
@@ -1400,12 +1447,44 @@
         <div id="scan-results" style="display:flex; flex-direction:column; gap:6px;"></div>
       </div>
 
+      <div class="glass" style="padding:14px; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:9px;">
+          <div>
+            <h4 style="font-size:14.5px; font-weight:700;">Screen Control Diagnostics</h4>
+            <p style="font-size:11.5px; color:var(--text-secondary);">Live Android access status and foreground app.</p>
+          </div>
+          <button class="glass-btn" style="padding:7px 10px; font-size:11px;" onclick="refreshNativeStatus()">Refresh</button>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <div style="padding:9px; border-radius:12px; background:rgba(255,255,255,0.06); border:1px solid var(--glass-border);">
+            <div style="font-size:11px; color:var(--text-secondary);">Accessibility</div>
+            <div id="diag-accessibility" style="font-size:12px; font-weight:700;">Checking…</div>
+            <button class="glass-btn" style="padding:5px 8px; margin-top:6px; font-size:10px;" onclick="openScreenControlSetting('openAccessibilitySettings')">Open Settings</button>
+          </div>
+          <div style="padding:9px; border-radius:12px; background:rgba(255,255,255,0.06); border:1px solid var(--glass-border);">
+            <div style="font-size:11px; color:var(--text-secondary);">Overlay permission</div>
+            <div id="diag-overlay" style="font-size:12px; font-weight:700;">Checking…</div>
+            <button class="glass-btn" style="padding:5px 8px; margin-top:6px; font-size:10px;" onclick="openScreenControlSetting('openOverlaySettings')">Open Settings</button>
+          </div>
+          <div style="padding:9px; border-radius:12px; background:rgba(255,255,255,0.06); border:1px solid var(--glass-border);">
+            <div style="font-size:11px; color:var(--text-secondary);">Notification listener</div>
+            <div id="diag-notification-listener" style="font-size:12px; font-weight:700;">Checking…</div>
+            <button class="glass-btn" style="padding:5px 8px; margin-top:6px; font-size:10px;" onclick="openScreenControlSetting('openNotificationListenerSettings')">Open Settings</button>
+          </div>
+          <div style="padding:9px; border-radius:12px; background:rgba(255,255,255,0.06); border:1px solid var(--glass-border);">
+            <div style="font-size:11px; color:var(--text-secondary);">Current foreground package</div>
+            <div id="diag-foreground-package" style="font-size:11px; font-weight:700; overflow-wrap:anywhere;">Unknown</div>
+          </div>
+        </div>
+        <p id="diag-screen-control-reason" style="font-size:11px; color:var(--text-secondary); margin-top:9px; line-height:1.4;"></p>
+      </div>
+
       <!-- Floating Orb + Vision Screen Reader -->
       <div class="glass" style="padding:14px; margin-bottom:14px;">
         <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px;">
           <div>
             <h4 style="font-size:14.5px; font-weight:700;">🫧 Floating Orb &amp; Screen Reader</h4>
-            <p style="font-size:11.5px; color:var(--text-secondary);">Har app ke upar Gemini se screen padho &amp; bol kar control karo.</p>
+            <p style="font-size:11.5px; color:var(--text-secondary);">Starting the orb enables visible hands-free listening; pause or stop it from the orb or notification.</p>
           </div>
           <span class="badge-pill" id="orb-status-badge">OFF</span>
         </div>
@@ -1658,6 +1737,15 @@
         </div>
       </div>
 
+      <div class="glass" style="padding:16px; margin-bottom:14px;">
+        <div class="section-head" style="margin-top:0;"><h4>Supabase Account</h4><span class="badge-pill" id="supabase-account-badge">Local Only</span></div>
+        <p id="supabase-account-status" style="font-size:11.5px; color:var(--text-secondary); margin-bottom:9px;">Sign-up is optional; local use does not require an account.</p>
+        <div style="display:flex; gap:8px;">
+          <button class="glass-btn primary" style="flex:1; font-size:12px;" onclick="openAuthPage('signup', 'screen-profile')">Sign Up / Sign In</button>
+          <button id="supabase-signout-btn" class="glass-btn" style="font-size:12px; display:none;" onclick="signOutSupabase()">Sign Out</button>
+        </div>
+      </div>
+
       <!-- Strictly Local Data & JSON Backup Card -->
       <div class="glass" id="backup-settings-card" style="padding:16px; margin-bottom:14px;">
         <div class="section-head" style="margin-top:0;">
@@ -1742,6 +1830,9 @@
        STATE — LOCAL-FIRST (ENCRYPTED KEY + OPTIONAL GOOGLE DRIVE BACKUP)
        ===================================================================== */
     let currentUser = null;
+    let authMode = "signup";
+    let authReturnScreen = "screen-login";
+    let supabaseAuthStatus = { configured: false, signedIn: false, email: "" };
     let driveStatus = { status: "Local Only", signedIn: false, email: "", lastBackupMs: 0, lastBackupBytes: 0, hasClientId: false };
     let pendingRestorePayload = null;
     let pendingRestoreSource = "Drive";
@@ -1801,8 +1892,9 @@
     function goScreen(id) {
       document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
       document.getElementById(id).classList.add("active");
+      if (window.AndroidBridge?.setActiveScreen) window.AndroidBridge.setActiveScreen(id);
       const nav = document.getElementById("bottom-nav");
-      if (id === "screen-login" || id === "screen-api-setup" || id === "screen-perm-setup") {
+      if (id === "screen-login" || id === "screen-auth" || id === "screen-api-setup" || id === "screen-perm-setup") {
         nav.classList.remove("visible");
       } else {
         nav.classList.add("visible");
@@ -1811,6 +1903,181 @@
         b.classList.toggle("active", b.dataset.target === id);
       });
     }
+
+    function openAuthPage(mode = "signup", returnScreen = "screen-login") {
+      authMode = mode === "signin" ? "signin" : "signup";
+      authReturnScreen = returnScreen;
+      updateAuthModeUI();
+      refreshSupabaseAuthStatus();
+      goScreen("screen-auth");
+    }
+
+    function closeAuthPage() {
+      goScreen(authReturnScreen || "screen-home");
+    }
+
+    function updateAuthModeUI() {
+      const creating = authMode === "signup";
+      const title = document.getElementById("auth-title");
+      const submit = document.getElementById("auth-submit-btn");
+      const toggle = document.getElementById("auth-mode-toggle");
+      const nameGroup = document.getElementById("auth-name-group");
+      const password = document.getElementById("auth-password");
+      if (title) title.textContent = creating ? "Create account" : "Sign in";
+      if (submit) submit.textContent = creating ? "Create account" : "Sign in";
+      if (toggle) toggle.textContent = creating ? "Already have an account? Sign in" : "New to Talim? Create an account";
+      if (nameGroup) nameGroup.style.display = creating ? "" : "none";
+      if (password) password.autocomplete = creating ? "new-password" : "current-password";
+    }
+
+    function toggleAuthMode() {
+      authMode = authMode === "signup" ? "signin" : "signup";
+      updateAuthModeUI();
+      setAuthStatus("", "");
+    }
+
+    function setAuthStatus(message, kind) {
+      const box = document.getElementById("auth-status");
+      if (!box) return;
+      box.textContent = message || "";
+      box.style.display = message ? "block" : "none";
+      box.style.color = kind === "error" ? "#FCA5A5" : "#86EFAC";
+      box.style.background = kind === "error" ? "rgba(127,29,29,0.28)" : "rgba(20,83,45,0.28)";
+      box.style.border = "1px solid " + (kind === "error" ? "rgba(248,113,113,0.4)" : "rgba(74,222,128,0.35)");
+    }
+
+    function validateSupabaseAuthInput(email, password, creatingAccount) {
+      const normalizedEmail = String(email || "").trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) return "Enter a valid email address.";
+      if (!password) return "Enter your password.";
+      if (creatingAccount && password.length < 8) return "Use a password with at least 8 characters.";
+      return "";
+    }
+
+    function supabaseAuthFailureMessage(event) {
+      return event && typeof event.error === "string" && event.error.trim()
+        ? event.error
+        : "Supabase authentication failed. Please try again.";
+    }
+
+    function submitSupabaseAuth(event) {
+      if (event) event.preventDefault();
+      const email = document.getElementById("auth-email").value;
+      const password = document.getElementById("auth-password").value;
+      const name = document.getElementById("auth-display-name").value.trim();
+      const creating = authMode === "signup";
+      const validationError = validateSupabaseAuthInput(email, password, creating);
+      if (validationError) return setAuthStatus(validationError, "error");
+      if (!window.AndroidBridge?.submitSupabaseAuth) {
+        return setAuthStatus("Account sign-up requires the installed Android app.", "error");
+      }
+      const submit = document.getElementById("auth-submit-btn");
+      submit.disabled = true;
+      submit.textContent = creating ? "Creating account…" : "Signing in…";
+      setAuthStatus(creating ? "Creating your account securely…" : "Signing in…", "success");
+      try {
+        window.AndroidBridge.submitSupabaseAuth(creating ? "signup" : "signin", email.trim(), password, name);
+      } catch (e) {
+        submit.disabled = false;
+        updateAuthModeUI();
+        setAuthStatus("Could not start account request: " + e.message, "error");
+      }
+    }
+
+    function refreshSupabaseAuthStatus() {
+      if (!window.AndroidBridge?.getSupabaseAuthStatusJson) return;
+      try {
+        const status = JSON.parse(window.AndroidBridge.getSupabaseAuthStatusJson());
+        updateSupabaseAccountUI(status);
+      } catch (e) {
+        setAuthStatus("Could not read account status: " + e.message, "error");
+      }
+    }
+
+    function updateSupabaseAccountUI(status) {
+      if (!status || typeof status !== "object") return;
+      supabaseAuthStatus = status;
+      const badge = document.getElementById("supabase-account-badge");
+      const detail = document.getElementById("supabase-account-status");
+      const signOut = document.getElementById("supabase-signout-btn");
+      const configCard = document.getElementById("supabase-project-setup");
+      if (badge) badge.textContent = status.signedIn ? "Connected" : (status.configured ? "Ready" : "Not configured");
+      if (detail) detail.textContent = status.signedIn
+        ? "Signed in as " + (status.email || "Supabase user") + ". Local profile and Drive backup remain separate."
+        : status.configured ? "Supabase is configured. Sign-up is optional."
+        : "Sign-up is optional. Configure a Supabase project to create an account.";
+      if (signOut) signOut.style.display = status.signedIn ? "inline-flex" : "none";
+      if (configCard) configCard.open = !status.configured;
+      const submit = document.getElementById("auth-submit-btn");
+      if (submit && !submit.disabled) updateAuthModeUI();
+    }
+
+    function saveSupabaseAuthConfig() {
+      if (!window.AndroidBridge?.configureSupabaseAuth) return setAuthStatus("Configuration requires the installed Android app.", "error");
+      const url = document.getElementById("supabase-project-url").value.trim();
+      const anonKey = document.getElementById("supabase-anon-key").value.trim();
+      try {
+        const result = JSON.parse(window.AndroidBridge.configureSupabaseAuth(url, anonKey));
+        if (!result.ok) return setAuthStatus(result.error || "Could not save Supabase configuration.", "error");
+        document.getElementById("supabase-anon-key").value = "";
+        updateSupabaseAccountUI(result.status);
+        setAuthStatus("Supabase account configuration saved securely.", "success");
+      } catch (e) {
+        setAuthStatus("Could not save Supabase configuration: " + e.message, "error");
+      }
+    }
+
+    function startSupabaseGoogleOAuth() {
+      if (!window.AndroidBridge?.startSupabaseGoogleOAuth) return setAuthStatus("Google account sign-in requires the installed Android app.", "error");
+      try {
+        const result = JSON.parse(window.AndroidBridge.startSupabaseGoogleOAuth());
+        if (!result.ok) setAuthStatus(result.error || "Could not open Google sign-in.", "error");
+        else setAuthStatus("Complete Google sign-in in your browser. Talim will return here automatically.", "success");
+      } catch (e) {
+        setAuthStatus("Could not start Google sign-in: " + e.message, "error");
+      }
+    }
+
+    function signOutSupabase() {
+      if (!window.AndroidBridge?.signOutSupabaseAsync) return;
+      const button = document.getElementById("supabase-signout-btn");
+      if (button) button.disabled = true;
+      window.AndroidBridge.signOutSupabaseAsync();
+    }
+
+    window.onNativeSupabaseAuthEvent = function(event) {
+      if (!event) return;
+      if (event.auth) updateSupabaseAccountUI(event.auth);
+      else if (typeof event.configured === "boolean" || typeof event.signedIn === "boolean") updateSupabaseAccountUI(event);
+      const submit = document.getElementById("auth-submit-btn");
+      if (submit) {
+        submit.disabled = false;
+        updateAuthModeUI();
+      }
+      const signOut = document.getElementById("supabase-signout-btn");
+      if (signOut) signOut.disabled = false;
+      if (event.signedOut) {
+        if (event.message) showToast(event.message);
+        else showToast("Supabase account signed out.");
+        return;
+      }
+      if (event.error) {
+        setAuthStatus(supabaseAuthFailureMessage(event), "error");
+        if (!document.getElementById("screen-auth")?.classList.contains("active")) {
+          showToast(supabaseAuthFailureMessage(event));
+        }
+        return;
+      }
+      if (event.requiresEmailConfirmation) {
+        setAuthStatus(event.message || "Check your email to confirm your account, then sign in.", "success");
+        return;
+      }
+      if (event.ok && event.auth?.signedIn) {
+        setAuthStatus(event.message || "Account connected.", "success");
+        showToast("Supabase account connected.");
+        goScreen("screen-home");
+      }
+    };
 
     /* =====================================================================
        LOCAL-FIRST + GOOGLE DRIVE (appDataFolder) BACKUP & RESTORE
@@ -2626,12 +2893,22 @@
 
     function toggleAlwaysOnMic() {
       alwaysOnMic = !alwaysOnMic;
-      saveVoicePrefs();
       if (isNativeBridgeLive() && window.AndroidBridge.setWakeModeEnabled) {
-        window.AndroidBridge.setWakeModeEnabled(alwaysOnMic);
+        const ok = window.AndroidBridge.setWakeModeEnabled(alwaysOnMic);
+        if (!ok) {
+          alwaysOnMic = false;
+          saveVoicePrefs();
+          const perms = JSON.parse(window.AndroidBridge.getPermissionStatusJson?.() || "{}");
+          showToast(!perms.overlay ? "Allow Display over other apps to start hands-free control."
+            : !perms.microphone ? "Allow microphone permission, then enable hands-free control."
+            : "Hands-free voice could not start. Check Screen Control Diagnostics.");
+          return;
+        }
+        saveVoicePrefs();
         showToast(alwaysOnMic ? "Wake Mode ON — bolo 'Talim' (band: 'ab tum ja sakte ho')" : "Wake Mode OFF");
         return;
       }
+      saveVoicePrefs();
       if (alwaysOnMic) {
         showToast("Talim continuous mic ON");
         startGeminiMic(true);
@@ -2773,6 +3050,14 @@
     }
 
     function toggleVoiceListening() {
+      if (window.AndroidBridge?.getPermissionStatusJson) {
+        try {
+          if (JSON.parse(window.AndroidBridge.getPermissionStatusJson()).voice_control_enabled) {
+            document.getElementById("voice-status").textContent = "Hands-free control is active on the floating orb.";
+            return;
+          }
+        } catch (e) {}
+      }
       if (isListening && !alwaysOnMic) {
         if (recognition) {
           try { recognition.onend = null; recognition.stop(); } catch (e) {}
@@ -3464,6 +3749,11 @@
         });
         const orbBadge = document.getElementById("orb-status-badge");
         const orbBtn = document.getElementById("orb-toggle-btn");
+        renderScreenControlDiagnostics(s);
+        if (typeof s.voice_control_enabled === "boolean") {
+          alwaysOnMic = s.voice_control_enabled;
+          updateVoicePrefButtons();
+        }
         if (orbBadge && orbBtn) {
           orbBadge.textContent = s.orb_running ? "ON" : "OFF";
           orbBtn.textContent = s.orb_running ? "Stop Floating Orb" : "Start Floating Orb";
@@ -3471,6 +3761,42 @@
         saveLocalState();
         renderPermissions();
       } catch (e) {}
+    };
+
+    function openScreenControlSetting(method) {
+      if (window.AndroidBridge && typeof window.AndroidBridge[method] === "function") {
+        window.AndroidBridge[method]();
+      } else {
+        showToast("Android settings are available in the installed app.");
+      }
+    }
+
+    function renderScreenControlDiagnostics(s) {
+      const set = (id, value) => {
+        const node = document.getElementById(id);
+        if (node) node.textContent = value;
+      };
+      const enabled = !!s.accessibility_enabled;
+      const connected = !!s.accessibility_connected;
+      set("diag-accessibility", !enabled ? "Disabled" : connected ? "Enabled · Connected" : "Enabled · Disconnected");
+      set("diag-overlay", s.overlay ? "Granted" : "Not granted");
+      set("diag-notification-listener", s.notif_listener_enabled
+        ? (s.notif_listener_connected ? "Enabled · Connected" : "Enabled · Disconnected")
+        : "Not enabled (optional)");
+      const foregroundPackage = s.foreground_package || "Unknown";
+      const foregroundHint = /launcher|nexuslauncher|pixellauncher/i.test(foregroundPackage) ? " · Home/Launcher"
+        : /systemui/i.test(foregroundPackage) ? " · Android System UI"
+        : foregroundPackage === "com.talim.ai" ? " · Talim AI"
+        : "";
+      set("diag-foreground-package", foregroundPackage + foregroundHint);
+      set("diag-screen-control-reason", s.screen_control_reason || "Screen control status unavailable.");
+    }
+
+    window.onNativeScreenControlError = function(event) {
+      if (!event || !event.error) return;
+      const reason = document.getElementById("diag-screen-control-reason");
+      if (reason) reason.textContent = event.error;
+      showToast(event.error);
     };
 
     function loadNativeDefaults() {
@@ -3498,10 +3824,20 @@
       const badge = document.getElementById("orb-status-badge");
       if (badge && badge.textContent === "ON") {
         window.AndroidBridge.stopFloatingOrb();
+        alwaysOnMic = false;
+        saveVoicePrefs();
         showToast("Floating Orb stopped");
       } else {
         const ok = window.AndroidBridge.startFloatingOrb();
-        showToast(ok ? "Floating Orb started over apps!" : "Overlay permission ON karo...");
+        if (ok) {
+          alwaysOnMic = true;
+          saveVoicePrefs();
+        } else {
+          const perms = JSON.parse(window.AndroidBridge.getPermissionStatusJson?.() || "{}");
+          showToast(!perms.overlay ? "Allow Display over other apps to start screen control."
+            : !perms.microphone ? "Allow microphone permission, then start screen control."
+            : "Screen Control could not start; see Diagnostics for access status.");
+        }
       }
       setTimeout(window.refreshNativeStatus, 450);
     }

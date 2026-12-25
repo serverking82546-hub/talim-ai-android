@@ -1,7 +1,9 @@
 package com.talim.ai;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -89,6 +91,7 @@ public class VoiceController {
         void onWakeStateChanged(String sessionState, boolean wakeEnabled);
         void onCommandReady(String commandText, boolean fromWakeInline);
         void onDismissed();
+        default void onWakeStatusChanged(String message) {}
     }
 
     public interface PlaybackStateListener {
@@ -272,6 +275,16 @@ public class VoiceController {
     }
 
     public void setWakeModeEnabled(boolean enabled) {
+        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            wakeModeEnabled = false;
+            sessionState = SESSION_STANDBY;
+            prefs.putBoolean(SecurePrefs.K_WAKE_MODE_ENABLED, false);
+            emitWakeState();
+            SessionCommandListener listener = sessionListener;
+            if (listener != null) listener.onWakeStatusChanged("Microphone permission is not granted");
+            return;
+        }
         wakeModeEnabled = enabled;
         prefs.putBoolean(SecurePrefs.K_WAKE_MODE_ENABLED, enabled);
         if (!enabled) {
@@ -327,9 +340,15 @@ public class VoiceController {
     private void startWakeLoopTick() {
         if (!wakeModeEnabled || speaking || duckingForSpeech || recognizerBusy) return;
         startListeningInternal(new ListenCallback() {
-            @Override public void onReady() {}
+            @Override public void onReady() {
+                SessionCommandListener listener = sessionListener;
+                if (listener != null) listener.onWakeStatusChanged(
+                        SESSION_STANDBY.equals(sessionState) ? "Listening for Talim" : "Listening for a command");
+            }
             @Override public void onPartial(String text) {}
             @Override public void onError(String message) {
+                SessionCommandListener listener = sessionListener;
+                if (listener != null) listener.onWakeStatusChanged("Mic retrying: " + message);
                 if (wakeModeEnabled && !speaking && !duckingForSpeech) {
                     scheduleWakeRestart(nextWakeDelayMs(message != null && message.contains("error")));
                 }

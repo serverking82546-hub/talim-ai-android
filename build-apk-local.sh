@@ -43,6 +43,8 @@ get_prop() {
 
 G_CLIENT_ID="$(get_prop GOOGLE_OAUTH_CLIENT_ID)"
 GM_KEY="$(get_prop GEMINI_API_KEY)"
+S_URL="$(get_prop SUPABASE_URL)"
+S_ANON_KEY="$(get_prop SUPABASE_ANON_KEY)"
 
 USING_RELEASE_KS=false
 if [ -n "${KEYSTORE_PATH:-}" ]; then
@@ -76,6 +78,8 @@ public final class BuildConfig {
     public static final String VERSION_NAME = "${VERSION_NAME}";
     public static final String DEFAULT_GOOGLE_OAUTH_CLIENT_ID = "${G_CLIENT_ID}";
     public static final String DEFAULT_GEMINI_API_KEY = "${GM_KEY}";
+    public static final String DEFAULT_SUPABASE_URL = "${S_URL}";
+    public static final String DEFAULT_SUPABASE_ANON_KEY = "${S_ANON_KEY}";
 }
 EOF
 

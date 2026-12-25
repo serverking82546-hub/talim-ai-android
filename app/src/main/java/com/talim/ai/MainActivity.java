@@ -54,10 +54,14 @@ public class MainActivity extends Activity {
     private VoiceController voice;
     private CameraVisionController cameraVision;
     private DriveBackupManager drive;
+    private SupabaseAuthManager supabaseAuth;
     private ScreenAgentController agent;
     private DiagnosticEngine diagnostics;
 
     private Uri pendingOAuthUri;
+    private Uri pendingSupabaseAuthUri;
+    private boolean webViewReady = false;
+    private volatile String currentUiScreen = "";
     private String pendingExportJson;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -75,11 +79,13 @@ public class MainActivity extends Activity {
         voice = new VoiceController(this, prefs, voicePack);
         cameraVision = new CameraVisionController(this);
         drive = new DriveBackupManager(this, prefs);
+        supabaseAuth = new SupabaseAuthManager(prefs);
         agent = new ScreenAgentController(gemini, device, prefs, drive);
         diagnostics = new DiagnosticEngine(prefs, device, drive, voice, voicePack);
 
         gemini.warmUpAsync();
         captureOAuthIntent(getIntent());
+        captureSupabaseAuthIntent(getIntent());
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#0C0608"));
@@ -116,7 +122,10 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                webViewReady = true;
                 processPendingOAuthIfAny();
+                processPendingSupabaseAuthIfAny();
+                restoreSupabaseSessionAsync();
                 refreshSessionAndQueueAsync();
             }
         });
@@ -154,7 +163,7 @@ public class MainActivity extends Activity {
         });
 
         AndroidBridge bridge = new AndroidBridge(
-                this, webView, prefs, device, gemini, agent, voice, voicePack, cameraVision, drive, diagnostics
+                this, webView, prefs, device, gemini, agent, voice, voicePack, cameraVision, drive, diagnostics, supabaseAuth
         );
         webView.addJavascriptInterface(bridge, "AndroidBridge");
 
@@ -433,7 +442,8 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (captureOAuthIntent(intent)) processPendingOAuthIfAny();
+        if (captureOAuthIntent(intent) && webViewReady) processPendingOAuthIfAny();
+        if (captureSupabaseAuthIntent(intent) && webViewReady) processPendingSupabaseAuthIfAny();
     }
 
     private boolean captureOAuthIntent(Intent intent) {
@@ -449,32 +459,96 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    private boolean captureSupabaseAuthIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return false;
+        Uri uri = intent.getData();
+        if ("com.talim.ai".equals(uri.getScheme()) && "auth".equals(uri.getHost())
+                && "/callback".equals(uri.getPath())) {
+            pendingSupabaseAuthUri = uri;
+            return true;
+        }
+        return false;
+    }
+
+    private void processPendingSupabaseAuthIfAny() {
+        Uri uri = pendingSupabaseAuthUri;
+        if (uri == null) return;
+        pendingSupabaseAuthUri = null;
+        new Thread(() -> {
+            JSONObject result = supabaseAuth.handleCallback(uri);
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript("if (window.onNativeSupabaseAuthEvent) window.onNativeSupabaseAuthEvent("
+                            + result + ");", null);
+                }
+            });
+        }, "TalimSupabaseCallback").start();
+    }
+
+    private void restoreSupabaseSessionAsync() {
+        if (supabaseAuth == null) return;
+        new Thread(() -> {
+            JSONObject status = supabaseAuth.restoreSession();
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript("if (window.onNativeSupabaseAuthEvent) window.onNativeSupabaseAuthEvent("
+                            + status + ");", null);
+                }
+            });
+        }, "TalimSupabaseSession").start();
+    }
+
     private void processPendingOAuthIfAny() {
         Uri uri = pendingOAuthUri;
         if (uri == null) return;
         pendingOAuthUri = null;
         new Thread(() -> {
-            JSONObject authRes = drive.handleOAuthCallback(uri);
-            if (authRes.optBoolean("ok", false)) {
-                prefs.putBoolean(SecurePrefs.K_ONBOARD_GOOGLE_DONE, true);
+            JSONObject authRes;
+            try {
+                authRes = drive.handleOAuthCallback(uri);
+                if (authRes.optBoolean("ok", false)) {
+                    prefs.putBoolean(SecurePrefs.K_ONBOARD_GOOGLE_DONE, true);
+                }
+            } catch (Throwable t) {
+                try {
+                    authRes = new JSONObject().put("ok", false)
+                            .put("error", "Google sign-in callback failed: " + t.getMessage());
+                } catch (Exception impossible) {
+                    authRes = new JSONObject();
+                }
             }
+            final JSONObject result = authRes;
             runOnUiThread(() -> {
                 if (webView != null) {
-                    webView.evaluateJavascript("if (window.onNativeGoogleAuthEvent) window.onNativeGoogleAuthEvent(" + authRes.toString() + ");", null);
+                    webView.evaluateJavascript("if (window.onNativeGoogleAuthEvent) window.onNativeGoogleAuthEvent(" + result + ");", null);
                 }
             });
-            if (authRes.optBoolean("ok", false)) {
-                JSONObject restored = drive.restoreBackupFromDrive();
+            if (result.optBoolean("ok", false)) {
                 try {
+                    JSONObject restored = drive.restoreBackupFromDrive();
                     restored.put("fromLogin", true);
                     restored.put("autoOnlyIfEmpty", false);
-                } catch (Exception ignored) {}
-                runOnUiThread(() -> {
-                    if (webView != null) {
-                        webView.evaluateJavascript("if (window.onNativeDriveRestoreResult) window.onNativeDriveRestoreResult(" + restored.toString() + ");", null);
-                        webView.evaluateJavascript("if (window.onNativeDriveStatus) window.onNativeDriveStatus(" + drive.getStatusJson().toString() + ");", null);
-                    }
-                });
+                    runOnUiThread(() -> {
+                        if (webView != null) {
+                            webView.evaluateJavascript("if (window.onNativeDriveRestoreResult) window.onNativeDriveRestoreResult(" + restored + ");", null);
+                            webView.evaluateJavascript("if (window.onNativeDriveStatus) window.onNativeDriveStatus(" + drive.getStatusJson() + ");", null);
+                        }
+                    });
+                } catch (Throwable t) {
+                    JSONObject restoreError = new JSONObject();
+                    try {
+                        restoreError.put("ok", false)
+                                .put("error", "Signed in, but Drive restore failed: " + t.getMessage())
+                                .put("fromLogin", true)
+                                .put("autoOnlyIfEmpty", false);
+                    } catch (Exception ignored) {}
+                    runOnUiThread(() -> {
+                        if (webView != null) {
+                            webView.evaluateJavascript("if (window.onNativeDriveRestoreResult) window.onNativeDriveRestoreResult(" + restoreError + ");", null);
+                            webView.evaluateJavascript("if (window.onNativeDriveStatus) window.onNativeDriveStatus(" + drive.getStatusJson() + ");", null);
+                        }
+                    });
+                }
             }
         }, "TalimOAuthCallback").start();
     }
@@ -497,8 +571,16 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if ("screen-auth".equals(currentUiScreen)) {
+            if (webView != null) webView.evaluateJavascript("if(window.closeAuthPage) window.closeAuthPage();", null);
+            return;
+        }
         if (webView != null && webView.canGoBack()) webView.goBack();
         else super.onBackPressed();
+    }
+
+    public void setCurrentUiScreen(String screenId) {
+        currentUiScreen = screenId == null ? "" : screenId;
     }
 
     @Override

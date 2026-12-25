@@ -17,7 +17,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /**
  * Local-first encrypted storage using Android Keystore AES-256-GCM.
- * Holds the user's Gemini API key, Google Sign-In + Drive appDataFolder OAuth tokens,
+ * Holds the user's Gemini API key, Google Drive OAuth and Supabase Auth session tokens,
  * consent flags, voice pack config, and assistant preferences. Zero Supabase required.
  */
 public class SecurePrefs {
@@ -40,6 +40,16 @@ public class SecurePrefs {
     public static final String K_GOOGLE_USER_EMAIL = "google_user_email";
     public static final String K_GOOGLE_USER_NAME = "google_user_name";
     public static final String K_GOOGLE_PKCE_VERIFIER = "google_pkce_verifier";
+
+    // Supabase Auth project configuration and encrypted session
+    public static final String K_SUPABASE_URL = "supabase_url";
+    public static final String K_SUPABASE_ANON_KEY = "supabase_anon_key";
+    public static final String K_SUPABASE_ACCESS_TOKEN = "supabase_access_token";
+    public static final String K_SUPABASE_REFRESH_TOKEN = "supabase_refresh_token";
+    public static final String K_SUPABASE_EXPIRES_AT_MS = "supabase_expires_at_ms";
+    public static final String K_SUPABASE_USER_ID = "supabase_user_id";
+    public static final String K_SUPABASE_USER_EMAIL = "supabase_user_email";
+    public static final String K_SUPABASE_PKCE_VERIFIER = "supabase_pkce_verifier";
 
     // Real Drive backup telemetry
     public static final String K_DRIVE_FILE_ID = "drive_backup_file_id";
@@ -184,6 +194,8 @@ public class SecurePrefs {
     static final class BuildConfigSafe {
         static final String DEFAULT_GOOGLE_OAUTH_CLIENT_ID = readField("DEFAULT_GOOGLE_OAUTH_CLIENT_ID");
         static final String DEFAULT_GEMINI_API_KEY = readField("DEFAULT_GEMINI_API_KEY");
+        static final String DEFAULT_SUPABASE_URL = readField("DEFAULT_SUPABASE_URL");
+        static final String DEFAULT_SUPABASE_ANON_KEY = readField("DEFAULT_SUPABASE_ANON_KEY");
         private static String readField(String name) {
             try {
                 Object v = Class.forName("com.talim.ai.BuildConfig").getField(name).get(null);

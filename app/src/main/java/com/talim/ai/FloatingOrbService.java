@@ -4,7 +4,9 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -16,6 +18,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -37,11 +40,15 @@ public class FloatingOrbService extends Service {
     public static final String ACTION_TOGGLE_MUTE = "com.talim.ai.orb.TOGGLE_MUTE";
     public static final String ACTION_TOGGLE_PAUSE = "com.talim.ai.orb.TOGGLE_PAUSE";
     public static final String ACTION_STOP_PLAYBACK = "com.talim.ai.orb.STOP_PLAYBACK";
+    public static final String ACTION_START_VOICE_CONTROL = "com.talim.ai.orb.START_VOICE_CONTROL";
+    public static final String ACTION_TOGGLE_VOICE_CONTROL = "com.talim.ai.orb.TOGGLE_VOICE_CONTROL";
+    public static final String ACTION_STOP_VOICE_CONTROL = "com.talim.ai.orb.STOP_VOICE_CONTROL";
     public static final String ACTION_UPDATE_THEME = "com.talim.ai.orb.UPDATE_THEME";
     public static final String EXTRA_ACCENT = "accent_hex";
 
     private static final int NOTIF_ID = 4201;
     private static volatile boolean running = false;
+    private static volatile boolean voiceControlEnabled = false;
 
     private WindowManager wm;
     private LinearLayout rootPanel;
@@ -67,6 +74,7 @@ public class FloatingOrbService extends Service {
     private boolean moved = false;
 
     public static boolean isRunning() { return running; }
+    public static boolean isVoiceControlEnabled() { return voiceControlEnabled; }
 
     @Override
     public void onCreate() {
@@ -81,6 +89,24 @@ public class FloatingOrbService extends Service {
         agent = new ScreenAgentController(gemini, device, prefs, drive);
 
         voice.setPlaybackStateListener(state -> mainHandler.post(() -> updateNotification(state)));
+        voice.setSessionCommandListener(new VoiceController.SessionCommandListener() {
+            @Override public void onWakeStateChanged(String sessionState, boolean wakeEnabled) {
+                voiceControlEnabled = wakeEnabled;
+                updateNotification(voice.getVoiceStatusJson());
+                showStatus(wakeEnabled
+                        ? ("ACTIVE_SESSION".equals(sessionState) ? "Hands-free active — say a command" : "Listening for Talim")
+                        : "Hands-free voice paused");
+            }
+            @Override public void onCommandReady(String commandText, boolean fromWakeInline) {
+                handleVoiceIntent(commandText);
+            }
+            @Override public void onDismissed() {
+                showStatus("Standby — say “Talim” to resume");
+            }
+            @Override public void onWakeStatusChanged(String message) {
+                showStatus(message);
+            }
+        });
 
         startAsForeground(voice.getVoiceStatusJson());
         if (!Settings.canDrawOverlays(this)) {
@@ -108,7 +134,17 @@ public class FloatingOrbService extends Service {
                 case ACTION_STOP_PLAYBACK:
                     agent.stop();
                     voice.stopSpeaking();
-                    showStatus("Stopped");
+                    setVoiceControlEnabled(false);
+                    showStatus("Hands-free voice stopped");
+                    break;
+                case ACTION_START_VOICE_CONTROL:
+                    setVoiceControlEnabled(true);
+                    break;
+                case ACTION_TOGGLE_VOICE_CONTROL:
+                    setVoiceControlEnabled(!voice.isWakeModeEnabled());
+                    break;
+                case ACTION_STOP_VOICE_CONTROL:
+                    setVoiceControlEnabled(false);
                     break;
                 case ACTION_UPDATE_THEME:
                     applyOrbAccent(intent.getStringExtra(EXTRA_ACCENT));
@@ -120,9 +156,57 @@ public class FloatingOrbService extends Service {
         return START_STICKY;
     }
 
+    private void setVoiceControlEnabled(boolean enabled) {
+        if (!enabled) {
+            voice.setWakeModeEnabled(false);
+            voiceControlEnabled = false;
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(NOTIF_ID, buildNotification(voice.getVoiceStatusJson()),
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIF_ID, buildNotification(voice.getVoiceStatusJson()), 0);
+                }
+            } catch (RuntimeException e) {
+                Log.e("TalimOrb", "Could not remove microphone foreground-service type", e);
+            }
+            showStatus("Hands-free voice paused");
+            updateNotification(voice.getVoiceStatusJson());
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            voice.setWakeModeEnabled(false);
+            voiceControlEnabled = false;
+            showStatus("Microphone permission is not granted — open Talim permissions");
+            updateNotification(voice.getVoiceStatusJson());
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIF_ID, buildNotification(voice.getVoiceStatusJson()),
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                                | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, buildNotification(voice.getVoiceStatusJson()),
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            }
+            voice.setWakeModeEnabled(true);
+            voiceControlEnabled = voice.isWakeModeEnabled();
+            showStatus("Hands-free on — say “Talim” to give a command");
+            updateNotification(voice.getVoiceStatusJson());
+        } catch (RuntimeException e) {
+            voice.setWakeModeEnabled(false);
+            voiceControlEnabled = false;
+            Log.e("TalimOrb", "Could not start microphone foreground service", e);
+            showStatus("Microphone service blocked: " + e.getMessage());
+            updateNotification(voice.getVoiceStatusJson());
+        }
+    }
+
     private Notification buildNotification(JSONObject voiceState) {
         boolean muted = voiceState != null && voiceState.optBoolean("muted", false);
         String pb = voiceState != null ? voiceState.optString("playbackState", "idle") : "idle";
+        boolean wakeEnabled = voiceState != null && voiceState.optBoolean("wakeModeEnabled", false);
 
         Intent openIntent = new Intent(this, MainActivity.class);
         PendingIntent openPi = PendingIntent.getActivity(
@@ -131,12 +215,13 @@ public class FloatingOrbService extends Service {
         PendingIntent mutePi = serviceActionPi(ACTION_TOGGLE_MUTE, 1);
         PendingIntent pausePi = serviceActionPi(ACTION_TOGGLE_PAUSE, 2);
         PendingIntent stopPi = serviceActionPi(ACTION_STOP_PLAYBACK, 3);
+        PendingIntent micPi = serviceActionPi(ACTION_TOGGLE_VOICE_CONTROL, 4);
 
         boolean volZero = voiceState != null && voiceState.optBoolean("volumeZero", false);
         String subtitle = "muted".equals(pb) ? "Muted — tap Unmute to speak"
                 : ("paused".equals(pb) ? "Speech paused"
                 : ("playing".equals(pb) ? (volZero ? "Speaking (volume is 0!)" : "Speaking (" + voiceState.optString("activeSource", "tts") + ")")
-                : "Floating orb ready for voice & screen control"));
+                : (wakeEnabled ? "Hands-free listening for Talim" : "Floating orb ready — hands-free paused")));
 
         return new Notification.Builder(this, TalimApp.CHANNEL_ORB)
                 .setSmallIcon(R.drawable.ic_notification)
@@ -146,7 +231,8 @@ public class FloatingOrbService extends Service {
                 .setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, muted ? "Unmute" : "Mute", mutePi).build())
                 .addAction(new Notification.Action.Builder(null, "paused".equals(pb) ? "Resume" : "Pause", pausePi).build())
-                .addAction(new Notification.Action.Builder(null, "Stop", stopPi).build())
+                .addAction(new Notification.Action.Builder(null, wakeEnabled ? "Pause mic" : "Resume mic", micPi).build())
+                .addAction(new Notification.Action.Builder(null, "Stop voice", stopPi).build())
                 .build();
     }
 
@@ -192,7 +278,11 @@ public class FloatingOrbService extends Service {
 
     private void buildOverlay() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-        if (wm == null) return;
+        if (wm == null) {
+            Log.e("TalimOrb", "Overlay unavailable: WindowManager is null");
+            stopSelf();
+            return;
+        }
 
         rootPanel = new LinearLayout(this);
         rootPanel.setOrientation(LinearLayout.VERTICAL);
@@ -213,10 +303,12 @@ public class FloatingOrbService extends Service {
         actionBar.setBackground(barBg);
 
         actionBar.addView(makeChip("Read", "#3B82F6", v -> readCurrentScreen()));
+        actionBar.addView(makeChip("Mic", "#7C3AED", v -> setVoiceControlEnabled(!voice.isWakeModeEnabled())));
         actionBar.addView(makeChip("Voice", "#FF424E", v -> listenAndAct()));
         actionBar.addView(makeChip("Stop", "#EF4444", v -> {
             agent.stop();
             voice.stopSpeaking();
+            setVoiceControlEnabled(false);
             showStatus("Stopped");
         }));
         actionBar.addView(makeChip("App", "#334155", v -> {
@@ -291,7 +383,8 @@ public class FloatingOrbService extends Service {
         attachDragAndTap();
         try {
             wm.addView(rootPanel, params);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Log.e("TalimOrb", "Could not add floating overlay", t);
             stopSelf();
         }
     }
@@ -513,8 +606,12 @@ public class FloatingOrbService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        voiceControlEnabled = false;
         if (agent != null) agent.stop();
-        if (voice != null) voice.release();
+        if (voice != null) {
+            voice.setWakeModeEnabled(false);
+            voice.release();
+        }
         if (wm != null && rootPanel != null) {
             try { wm.removeView(rootPanel); } catch (Throwable ignored) {}
         }
