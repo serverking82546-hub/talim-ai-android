@@ -9,7 +9,7 @@ if (localPropsFile.exists()) {
 }
 
 def cfgProp = { String key ->
-    def v = System.getenv(key) ?: localProps.getProperty(key, '')
+    def v = (System.getenv(key) ?: localProps.getProperty(key, '')).trim()
     return v.replace('\\', '\\\\').replace('"', '\\"')
 }
 
@@ -21,8 +21,8 @@ android {
         applicationId 'com.talim.ai'
         minSdk 26
         targetSdk 34
-        versionCode 5
-        versionName '1.4.0'
+        versionCode 6
+        versionName '1.4.1'
 
         buildConfigField 'String', 'DEFAULT_GOOGLE_OAUTH_CLIENT_ID', "\"${cfgProp('GOOGLE_OAUTH_CLIENT_ID')}\""
         buildConfigField 'String', 'DEFAULT_GEMINI_API_KEY', "\"${cfgProp('GEMINI_API_KEY')}\""
@@ -39,7 +39,7 @@ android {
                 storeFile file(ksPath)
                 storePassword System.getenv('KEYSTORE_PASSWORD') ?: ''
                 keyAlias System.getenv('KEY_ALIAS') ?: ''
-                keyPassword System.getenv('KEY_PASSWORD') ?: ''
+                keyPassword System.getenv('KEY_PASSWORD') ?: System.getenv('KEYSTORE_PASSWORD') ?: ''
             }
         }
     }

@@ -2,12 +2,18 @@
 set -euo pipefail
 
 # Direct Android SDK build script (zero Maven/network required!)
-# Produces a zipaligned, v1+v2+v3 signed APK at dist/talim-ai.apk
+# Produces a zipaligned, v2+v3 signed APK at dist/talim-ai.apk
+# Supports optional persistent signing via:
+#   KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD (defaults to KEYSTORE_PASSWORD)
+# Falls back safely to an ephemeral debug keystore when KEYSTORE_PATH is unset.
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
 BUILD_TOOLS="${SDK}/build-tools/35.0.0"
 PLATFORM_JAR="${SDK}/platforms/android-35/android.jar"
+
+VERSION_CODE="6"
+VERSION_NAME="1.4.1"
 
 if [ ! -f "$PLATFORM_JAR" ]; then
   echo "Missing $PLATFORM_JAR"
@@ -30,21 +36,44 @@ get_prop() {
   if [ -z "$val" ] && [ -f "$PROJECT_DIR/local.properties" ]; then
     val="$(grep -E "^${key}=" "$PROJECT_DIR/local.properties" | head -n1 | cut -d'=' -f2- || true)"
   fi
+  # Strip CR and leading/trailing whitespace, then escape for Java string literal
+  val="$(printf '%s' "$val" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
   printf '%s' "$val" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
 G_CLIENT_ID="$(get_prop GOOGLE_OAUTH_CLIENT_ID)"
 GM_KEY="$(get_prop GEMINI_API_KEY)"
 
+USING_RELEASE_KS=false
+if [ -n "${KEYSTORE_PATH:-}" ]; then
+  if [ ! -s "$KEYSTORE_PATH" ]; then
+    echo "ERROR: KEYSTORE_PATH='$KEYSTORE_PATH' does not exist or is empty." >&2
+    exit 1
+  fi
+  if [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ]; then
+    echo "ERROR: KEYSTORE_PASSWORD and KEY_ALIAS are required when KEYSTORE_PATH is set." >&2
+    exit 1
+  fi
+  USING_RELEASE_KS=true
+fi
+
+if [ "$USING_RELEASE_KS" = true ] || [ "${BUILD_TYPE:-}" = "release" ]; then
+  BC_DEBUG="false"
+  BC_TYPE="release"
+else
+  BC_DEBUG="true"
+  BC_TYPE="debug"
+fi
+
 mkdir -p "$OUT/gen/com/talim/ai"
 cat > "$OUT/gen/com/talim/ai/BuildConfig.java" <<EOF
 package com.talim.ai;
 public final class BuildConfig {
-    public static final boolean DEBUG = true;
+    public static final boolean DEBUG = ${BC_DEBUG};
     public static final String APPLICATION_ID = "com.talim.ai";
-    public static final String BUILD_TYPE = "debug";
-    public static final int VERSION_CODE = 5;
-    public static final String VERSION_NAME = "1.4.0";
+    public static final String BUILD_TYPE = "${BC_TYPE}";
+    public static final int VERSION_CODE = ${VERSION_CODE};
+    public static final String VERSION_NAME = "${VERSION_NAME}";
     public static final String DEFAULT_GOOGLE_OAUTH_CLIENT_ID = "${G_CLIENT_ID}";
     public static final String DEFAULT_GEMINI_API_KEY = "${GM_KEY}";
 }
@@ -55,7 +84,7 @@ echo "[1/6] Compiling Android resources with aapt2..."
   --dir "$PROJECT_DIR/app/src/main/res" \
   -o "$OUT/compiled_res/resources.zip"
 
-echo "[2/6] Linking resources, manifest, and assets..."
+echo "[2/6] Linking resources, manifest, and assets (v${VERSION_NAME}, code ${VERSION_CODE})..."
 "$BUILD_TOOLS/aapt2" link \
   -o "$OUT/unsigned-unaligned.apk" \
   -I "$PLATFORM_JAR" \
@@ -66,10 +95,10 @@ echo "[2/6] Linking resources, manifest, and assets..."
   --auto-add-overlay \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
-  --version-code 5 \
-  --version-name 1.4.0
+  --version-code "$VERSION_CODE" \
+  --version-name "$VERSION_NAME"
 
-echo "[3/6] Compiling Java sources (JDK release 11)..."
+echo "[3/6] Compiling Java sources (JDK release 11, buildType=${BC_TYPE})..."
 mapfile -t JAVA_FILES < <(find "$PROJECT_DIR/app/src/main/java" "$OUT/gen" -name "*.java" | sort)
 javac --release 11 \
   -Xlint:-deprecation \
@@ -91,12 +120,18 @@ cp "$OUT/unsigned-unaligned.apk" "$OUT/with-dex.apk"
 "$BUILD_TOOLS/zipalign" -f -p 4 "$OUT/with-dex.apk" "$OUT/aligned.apk"
 
 echo "[6/6] Signing APK with apksigner..."
-KS="${KEYSTORE_PATH:-$OUT/debug.keystore}"
-KS_PASS="${KEYSTORE_PASSWORD:-android}"
-ALIAS="${KEY_ALIAS:-androiddebugkey}"
-KEY_PASS="${KEY_PASSWORD:-android}"
-
-if [ ! -f "$KS" ]; then
+if [ "$USING_RELEASE_KS" = true ]; then
+  KS="$KEYSTORE_PATH"
+  KS_PASS="$KEYSTORE_PASSWORD"
+  ALIAS="$KEY_ALIAS"
+  KEY_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+  echo "Signing mode: Persistent release keystore (alias=${ALIAS})"
+else
+  KS="$OUT/debug.keystore"
+  KS_PASS="android"
+  ALIAS="androiddebugkey"
+  KEY_PASS="android"
+  echo "Signing mode: Ephemeral debug keystore (set KEYSTORE_PATH/PASSWORD/ALIAS for persistent SHA-1)"
   keytool -genkeypair -v \
     -keystore "$KS" \
     -storepass "$KS_PASS" \
@@ -114,6 +149,23 @@ fi
   --out "$DIST/talim-ai.apk" \
   "$OUT/aligned.apk"
 
-"$BUILD_TOOLS/apksigner" verify --verbose "$DIST/talim-ai.apk"
+CERT_OUT="$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$DIST/talim-ai.apk")"
+echo "$CERT_OUT"
+
+format_fp() {
+  printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//'
+}
+SHA1_RAW="$(printf '%s\n' "$CERT_OUT" | awk '/certificate SHA-1 digest:/{print $NF; exit}')"
+SHA256_RAW="$(printf '%s\n' "$CERT_OUT" | awk '/certificate SHA-256 digest:/{print $NF; exit}')"
+SHA1_FMT="$(format_fp "$SHA1_RAW")"
+SHA256_FMT="$(format_fp "$SHA256_RAW")"
+
+echo "------------------------------------------------------------"
+echo "Package:    com.talim.ai (v${VERSION_NAME}, versionCode ${VERSION_CODE})"
+echo "OAuth ID:   $([ -n "$G_CLIENT_ID" ] && echo 'Pre-filled from GOOGLE_OAUTH_CLIENT_ID' || echo 'Not set (override in-app under Profile -> Backup)')"
+echo "APK SHA-1:   ${SHA1_FMT}"
+echo "APK SHA-256: ${SHA256_FMT}"
+echo "------------------------------------------------------------"
+
 ls -lh "$DIST/talim-ai.apk"
 echo "SUCCESS: Built $DIST/talim-ai.apk"

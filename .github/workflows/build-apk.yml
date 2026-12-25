@@ -39,33 +39,130 @@ jobs:
           fi
           ls -la "$SDK/platforms/android-35/android.jar" "$SDK/build-tools/35.0.0/aapt2"
 
-      - name: Write optional Google OAuth Client ID into local.properties
+      - name: Write optional build-time config into local.properties
         env:
-          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID || vars.GOOGLE_OAUTH_CLIENT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          touch local.properties
-          if [ -n "$GOOGLE_OAUTH_CLIENT_ID" ]; then echo "GOOGLE_OAUTH_CLIENT_ID=$GOOGLE_OAUTH_CLIENT_ID" >> local.properties; fi
-          if [ -n "$GEMINI_API_KEY" ]; then echo "GEMINI_API_KEY=$GEMINI_API_KEY" >> local.properties; fi
+          set -euo pipefail
+          : > local.properties
+          G_CID="$(printf '%s' "$GOOGLE_OAUTH_CLIENT_ID" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+          if [ -n "$G_CID" ]; then
+            echo "GOOGLE_OAUTH_CLIENT_ID=$G_CID" >> local.properties
+            echo "OAUTH_PREFILLED=true" >> "$GITHUB_ENV"
+            echo "Google OAuth Client ID: pre-filled from CI config (in-app override still supported)."
+          else
+            echo "OAUTH_PREFILLED=false" >> "$GITHUB_ENV"
+            echo "Google OAuth Client ID: not set (users can enter it in Profile -> Backup -> OAuth Client ID Setup)."
+          fi
+          if [ -n "$GEMINI_API_KEY" ]; then
+            echo "GEMINI_API_KEY=$GEMINI_API_KEY" >> local.properties
+            echo "Gemini API Key: injected from secret (value not logged)."
+          fi
 
-      - name: Build signed APK (zero external dependency direct SDK build)
+      - name: Decode optional persistent signing keystore
         env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > release.keystore
-            export KEYSTORE_PATH="$PWD/release.keystore"
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64}" ]; then
+            echo "SIGNING_MODE=debug" >> "$GITHUB_ENV"
+            echo "::warning::KEYSTORE_BASE64 is not set — falling back to an ephemeral debug keystore. SHA-1 will change each CI build until you configure KEYSTORE_BASE64, KEYSTORE_PASSWORD, and KEY_ALIAS."
+            exit 0
           fi
+
+          if [ -z "${KEYSTORE_PASSWORD}" ] || [ -z "${KEY_ALIAS}" ]; then
+            echo "::error::KEYSTORE_BASE64 is set, but KEYSTORE_PASSWORD and/or KEY_ALIAS secret is missing."
+            exit 1
+          fi
+
+          KS_FILE="$RUNNER_TEMP/release.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KS_FILE"
+          chmod 600 "$KS_FILE"
+
+          if [ ! -s "$KS_FILE" ]; then
+            echo "::error::Decoded keystore is empty. Verify KEYSTORE_BASE64."
+            exit 1
+          fi
+
+          # Validate keystore credentials and alias before running the build (never prints secrets)
+          keytool -list \
+            -keystore "$KS_FILE" \
+            -storepass "$KEYSTORE_PASSWORD" \
+            -alias "$KEY_ALIAS" >/dev/null
+
+          echo "KEYSTORE_PATH=$KS_FILE" >> "$GITHUB_ENV"
+          echo "SIGNING_MODE=release" >> "$GITHUB_ENV"
+          echo "Validated persistent release keystore (alias configured)."
+
+      - name: Build signed APK (zero external dependency direct SDK build)
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          KEYSTORE_PATH: ${{ env.KEYSTORE_PATH }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
           chmod +x build-apk-local.sh
           ./build-apk-local.sh
 
-      - name: Clean temporary keystore
+      - name: Report signed APK SHA-1 & SHA-256 fingerprints
+        run: |
+          set -euo pipefail
+          APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          AAPT2="${ANDROID_HOME}/build-tools/35.0.0/aapt2"
+          CERT_OUT="$("$APKSIGNER" verify --verbose --print-certs dist/talim-ai.apk)"
+          BADGING="$("$AAPT2" dump badging dist/talim-ai.apk | head -n 1)"
+
+          format_fp() {
+            printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//'
+          }
+          SHA1_FMT="$(format_fp "$(printf '%s\n' "$CERT_OUT" | awk '/certificate SHA-1 digest:/{print $NF; exit}')")"
+          SHA256_FMT="$(format_fp "$(printf '%s\n' "$CERT_OUT" | awk '/certificate SHA-256 digest:/{print $NF; exit}')")"
+          APK_BYTES="$(wc -c < dist/talim-ai.apk | tr -d '[:space:]')"
+
+          if [ "${SIGNING_MODE:-debug}" = "release" ]; then
+            MODE_LABEL="Persistent Release Keystore (stable SHA-1)"
+          else
+            MODE_LABEL="Ephemeral Debug Keystore (changes per run)"
+          fi
+
+          OAUTH_LABEL="Not set (configure in app)"
+          if [ "${OAUTH_PREFILLED:-false}" = "true" ]; then
+            OAUTH_LABEL="Pre-filled from GOOGLE_OAUTH_CLIENT_ID"
+          fi
+
+          echo "================================================================"
+          echo "TALIM AI SIGNED APK FINGERPRINTS (for Google Cloud Console)"
+          echo "  $BADGING"
+          echo "  Package:      com.talim.ai"
+          echo "  Signing Mode: $MODE_LABEL"
+          echo "  OAuth ID:     $OAUTH_LABEL"
+          echo "  APK Size:     $APK_BYTES bytes"
+          echo "  SHA-1:        $SHA1_FMT"
+          echo "  SHA-256:      $SHA256_FMT"
+          echo "================================================================"
+
+          {
+            echo "### Talim AI Signed APK Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Package | \`com.talim.ai\` |"
+            echo "| Badging | \`$BADGING\` |"
+            echo "| Signing Mode | $MODE_LABEL |"
+            echo "| OAuth Client ID | $OAUTH_LABEL |"
+            echo "| APK Size | \`$APK_BYTES\` bytes |"
+            echo "| **SHA-1** (register in Google Cloud Console) | \`$SHA1_FMT\` |"
+            echo "| **SHA-256** | \`$SHA256_FMT\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean temporary keystore and build properties
         if: always()
-        run: rm -f release.keystore local.properties
+        run: rm -f "$RUNNER_TEMP/release.keystore" release.keystore local.properties
 
       - name: Upload Talim AI APK Artifact
         uses: actions/upload-artifact@v4
@@ -84,5 +181,5 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" dist/talim-ai.apk \
               --title "Talim AI $GITHUB_REF_NAME — Local-First, Google Drive Backup & Gemini APK" \
-              --notes "Download **talim-ai.apk** below and install on Android 8.0+ (API 26+). Uses your Gemini API key only (zero Supabase setup). See README.md for optional Google Drive appDataFolder OAuth setup and Android 13/14+ Restricted Settings instructions."
+              --notes "Download **talim-ai.apk** below and install on Android 8.0+ (API 26+). Uses your Gemini API key only (zero Supabase setup). Check the workflow run summary for the signed APK's **SHA-1** / **SHA-256** fingerprints to register in Google Cloud Console."
           fi

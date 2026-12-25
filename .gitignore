@@ -15,6 +15,7 @@ dist/
 local.properties
 *.jks
 *.keystore
+*.b64
 signing.properties
 .env
 .env.*

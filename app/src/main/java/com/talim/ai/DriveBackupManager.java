@@ -76,8 +76,12 @@ public class DriveBackupManager {
             if (!signedIn) savedStatus = "Local Only";
             o.put("status", savedStatus);
             o.put("signedIn", signedIn);
-            o.put("hasClientId", hasOAuthClientId());
-            o.put("clientIdMasked", maskClientId(prefs.getGoogleOAuthClientId()));
+            String overrideId = prefs.getSecret(SecurePrefs.K_GOOGLE_CLIENT_ID, "").trim();
+            String effectiveId = prefs.getGoogleOAuthClientId();
+            String clientIdSource = !overrideId.isEmpty() ? "override" : (!effectiveId.isEmpty() ? "build_default" : "none");
+            o.put("hasClientId", !effectiveId.isEmpty());
+            o.put("clientIdMasked", maskClientId(effectiveId));
+            o.put("clientIdSource", clientIdSource);
             o.put("email", prefs.getString(SecurePrefs.K_GOOGLE_USER_EMAIL, ""));
             o.put("displayName", prefs.getString(SecurePrefs.K_GOOGLE_USER_NAME, ""));
             o.put("scope", DRIVE_SCOPE);

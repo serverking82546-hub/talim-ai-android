@@ -1,4 +1,4 @@
-# Talim AI — Android Assistant OS (v1.4.0)
+# Talim AI — Android Assistant OS (v1.4.1)
 
 An ultra-fast, zero-dependency Android AI assistant APK built with a Java native bridge + WebView glassmorphism UI:
 
@@ -34,9 +34,33 @@ chmod +x build-apk-local.sh
 ./build-apk-local.sh
 # Output: dist/talim-ai.apk
 ```
-### Option B: GitHub Actions CI
-Push a `v*` tag to automatically build `dist/talim-ai.apk` and publish a GitHub Release.
-Optional GitHub Secrets: `GEMINI_API_KEY`, `GOOGLE_OAUTH_CLIENT_ID`, `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+### Option B: GitHub Actions CI (Persistent Signing + SHA-1 Summary)
+Push a branch or `v*` tag to build `dist/talim-ai.apk` and publish a GitHub Release on tag pushes.
+- **Persistent signing secrets** (keeps the APK's SHA-1 constant across releases; falls back safely to an ephemeral debug keystore if unset):
+  - `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and optional `KEY_PASSWORD` (defaults to `KEYSTORE_PASSWORD`).
+- **Optional build-time OAuth / API defaults** (in-app override in **Profile → Local-First & Google Drive Backup → OAuth Client ID Setup** always takes priority):
+  - `GOOGLE_OAUTH_CLIENT_ID` (Secret or Repository Variable)
+  - `GEMINI_API_KEY` (optional Secret)
+- Every CI run logs the final signed APK's colon-separated **SHA-1** and **SHA-256** fingerprints (also shown in the workflow **Summary** tab).
+
+### Generate a Persistent `.jks` Keystore Locally
+```bash
+# 1. Generate release keystore (choose strong passwords when prompted)
+keytool -genkeypair -v -keystore talim-release.jks -storetype JKS \
+  -keyalg RSA -keysize 2048 -validity 10000 -alias talim-release
+
+# 2. Check SHA-1 fingerprint for Google Cloud Console
+keytool -list -v -keystore talim-release.jks -alias talim-release
+
+# 3. Convert to single-line Base64 for the KEYSTORE_BASE64 GitHub Secret
+# Linux:
+base64 -w 0 talim-release.jks > talim-release.jks.b64
+# macOS:
+base64 -i talim-release.jks | tr -d '\n' > talim-release.jks.b64
+# Windows (PowerShell):
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("talim-release.jks")) | Set-Content -NoNewline talim-release.jks.b64
+```
+Never commit `*.jks`, `*.keystore`, or `*.b64` files to GitHub.
 
 ### Option C: Android Studio / Gradle
 Open this folder in Android Studio (JDK 11+, Android SDK 35). Standard `build.gradle` and `settings.gradle` are included.
