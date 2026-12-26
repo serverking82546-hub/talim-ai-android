@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Talim AI — Sign Up &amp; Sign In</title>
+  <style>
+    :root {
+      --bg1: #0b1020;
+      --bg2: #121a33;
+      --accent: #ff424e;
+      --accent2: #6366f1;
+      --glass: rgba(255, 255, 255, 0.08);
+      --border: rgba(255, 255, 255, 0.16);
+      --text: #f8fafc;
+      --muted: rgba(226, 232, 240, 0.72);
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #fb7185;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background:
+        radial-gradient(circle at 18% 18%, rgba(255, 66, 78, 0.25), transparent 42%),
+        radial-gradient(circle at 82% 80%, rgba(99, 102, 241, 0.28), transparent 44%),
+        linear-gradient(160deg, var(--bg1), var(--bg2));
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      padding: 28px 24px;
+      border-radius: 26px;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      text-align: center;
+    }
+    .logo-ring {
+      width: 78px;
+      height: 78px;
+      margin: 0 auto 14px;
+      border-radius: 50%;
+      padding: 8px;
+      display: grid;
+      place-items: center;
+      background: rgba(255, 255, 255, 0.08);
+      border: 2px solid rgba(255, 66, 78, 0.7);
+      box-shadow: 0 0 24px rgba(255, 66, 78, 0.28);
+    }
+    .logo-ring svg { width: 100%; height: 100%; }
+    h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; }
+    .sub { font-size: 13.5px; color: var(--muted); line-height: 1.5; margin-bottom: 18px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(99, 102, 241, 0.18);
+      border: 1px solid rgba(99, 102, 241, 0.45);
+      color: #c7d2fe;
+      margin-bottom: 16px;
+    }
+    .btn {
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      font-size: 14.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-decoration: none;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-google {
+      background: #ffffff;
+      color: #111827;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+    }
+    .btn-accent {
+      background: linear-gradient(135deg, #ff424e, #6366f1);
+      color: #ffffff;
+      border: none;
+      margin-top: 10px;
+    }
+    .btn-ghost {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      margin-top: 10px;
+    }
+    .features {
+      text-align: left;
+      margin: 18px 0 0;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, 0.2);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.65;
+    }
+    .status {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      display: none;
+      text-align: left;
+      word-break: break-word;
+    }
+    .status.show { display: block; }
+    .status.info { background: rgba(99, 102, 241, 0.18); border: 1px solid rgba(99, 102, 241, 0.4); color: #e0e7ff; }
+    .status.ok { background: rgba(34, 197, 94, 0.16); border: 1px solid rgba(34, 197, 94, 0.45); color: #bbf7d0; }
+    .status.err { background: rgba(251, 113, 133, 0.16); border: 1px solid rgba(251, 113, 133, 0.45); color: #fecdd3; }
+    .profile {
+      display: none;
+      margin-top: 8px;
+      padding: 14px;
+      border-radius: 16px;
+      background: rgba(0, 0, 0, 0.24);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .profile.show { display: block; }
+    .avatar {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid var(--ok);
+      margin-bottom: 8px;
+    }
+    .foot {
+      margin-top: 16px;
+      font-size: 11px;
+      color: rgba(226, 232, 240, 0.52);
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="logo-ring" aria-label="Talim AI Logo">
+      <svg viewBox="0 0 160 160" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path fill="#FF424E" d="M62,16h36a6,6 0 0 1 6,6v0a6,6 0 0 1 -6,6h-36a6,6 0 0 1 -6,-6v0a6,6 0 0 1 6,-6z"/>
+        <path fill="#CBD5E1" d="M24,44h7a5,5 0 0 1 5,5v18a5,5 0 0 1 -5,5h-7a5,5 0 0 1 -5,-5v-18a5,5 0 0 1 5,-5z"/>
+        <path fill="#CBD5E1" d="M129,44h7a5,5 0 0 1 5,5v18a5,5 0 0 1 -5,5h-7a5,5 0 0 1 -5,-5v-18a5,5 0 0 1 5,-5z"/>
+        <path fill="#F8FAFC" d="M60,30h40a28,28 0 0 1 28,28v4a28,28 0 0 1 -28,28h-40a28,28 0 0 1 -28,-28v-4a28,28 0 0 1 28,-28z"/>
+        <path fill="#111827" d="M59,44h42a16,16 0 0 1 16,16v0a16,16 0 0 1 -16,16h-42a16,16 0 0 1 -16,-16v0a16,16 0 0 1 16,-16z"/>
+        <path fill="#FF4D4F" d="M59,56h10a4,4 0 0 1 4,4v0a4,4 0 0 1 -4,4h-10a4,4 0 0 1 -4,-4v0a4,4 0 0 1 4,-4z"/>
+        <path fill="#FF4D4F" d="M91,56h10a4,4 0 0 1 4,4v0a4,4 0 0 1 -4,4h-10a4,4 0 0 1 -4,-4v0a4,4 0 0 1 4,-4z"/>
+        <path fill="#E2E8F0" d="M45,98h70c5,26 -7,48 -35,48s-40,-22 -35,-48z"/>
+        <path fill="#F1F5F9" d="M29,101a9,20 0 1 0 0,38a9,20 0 1 0 0,-38z"/>
+        <path fill="#F1F5F9" d="M131,101a9,20 0 1 0 0,38a9,20 0 1 0 0,-38z"/>
+        <path fill="#1E293B" d="M80,108a13,13 0 1 0 0,26a13,13 0 1 0 0,-26z"/>
+        <path fill="#FF424E" d="M80,113a8,8 0 1 0 0,16a8,8 0 1 0 0,-16z"/>
+        <path fill="#FFFFFF" fill-opacity="0.85" d="M77,116a2.5,2.5 0 1 0 0,5a2.5,2.5 0 1 0 0,-5z"/>
+      </svg>
+    </div>
+
+    <span class="pill" id="mode-pill">Google Cloud · Firebase Auth</span>
+    <h1>Talim AI Account</h1>
+    <p class="sub" id="subtitle">Sign up or sign in with Google to unlock voice screen control and private Firestore cloud sync.</p>
+
+    <section id="signed-out-view">
+      <button type="button" class="btn btn-google" id="google-btn" disabled>
+        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.2 6.1 29.4 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/>
+          <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.2 6.1 29.4 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+          <path fill="#4CAF50" d="M24 44c5.2 0 10-2 13.6-5.2l-6.3-5.2C29.4 35.1 26.8 36 24 36c-5.3 0-9.7-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
+          <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4 5.5l6.3 5.2C37.2 39.1 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/>
+        </svg>
+        Continue with Google
+      </button>
+      <a id="open-browser-link" class="btn btn-ghost hidden" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>
+    </section>
+
+    <section class="profile" id="signed-in-view">
+      <img id="user-photo" class="avatar hidden" alt="Profile avatar" />
+      <div id="user-name" style="font-size:16px;font-weight:700;"></div>
+      <div id="user-email" style="font-size:12.5px;color:var(--muted);margin-top:2px;"></div>
+      <div id="firestore-status" style="font-size:11.5px;color:#bbf7d0;margin-top:8px;"></div>
+      <a id="return-app-btn" class="btn btn-accent hidden" href="#">Open Talim AI App</a>
+      <button type="button" class="btn btn-ghost" id="signout-btn">Sign Out</button>
+    </section>
+
+    <div class="status" id="status-box" role="alert"></div>
+
+    <div class="features">
+      <div>• One-tap Google Sign-Up / Sign-In (no passwords to remember)</div>
+      <div>• Private per-account Firestore sync (owner-only security rules)</div>
+      <div>• Your Gemini API key always stays encrypted on your phone</div>
+    </div>
+
+    <div class="foot" id="project-foot">Connecting to Google Cloud…</div>
+  </main>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // Normalize 127.0.0.1 -> localhost so Firebase Auth authorized domains match.
+    const standaloneUrl = new URL(window.location.href);
+    if (standaloneUrl.hostname === "127.0.0.1") {
+      standaloneUrl.hostname = "localhost";
+      window.location.replace(standaloneUrl.toString());
+      throw new Error("Redirecting 127.0.0.1 to localhost");
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const isAndroidMode = params.get("mode") === "android";
+    const androidState = (params.get("state") || "").trim();
+
+    const statusBox = document.getElementById("status-box");
+    const googleBtn = document.getElementById("google-btn");
+    const openBrowserLink = document.getElementById("open-browser-link");
+    const signedOutView = document.getElementById("signed-out-view");
+    const signedInView = document.getElementById("signed-in-view");
+    const returnAppBtn = document.getElementById("return-app-btn");
+    const signoutBtn = document.getElementById("signout-btn");
+    const modePill = document.getElementById("mode-pill");
+    const projectFoot = document.getElementById("project-foot");
+
+    openBrowserLink.href = standaloneUrl.toString();
+    if (isAndroidMode) {
+      modePill.textContent = "Talim AI Android · Google Cloud Auth";
+      document.getElementById("subtitle").textContent =
+        "Sign up or sign in once with Google — we will securely return you straight to the Talim AI app.";
+    }
+    if (window.self !== window.top) {
+      openBrowserLink.classList.remove("hidden");
+    }
+
+    function showStatus(msg, kind = "info") {
+      statusBox.textContent = msg;
+      statusBox.className = "status show " + kind;
+    }
+
+    function handleFirestoreError(auth, error, operationType, path) {
+      const u = auth.currentUser;
+      const errInfo = {
+        error: error instanceof Error ? error.message : String(error),
+        operationType,
+        path,
+        authInfo: {
+          userId: u ? u.uid : null,
+          email: u ? u.email : null,
+          emailVerified: u ? u.emailVerified : null,
+          isAnonymous: u ? u.isAnonymous : null,
+          tenantId: u ? u.tenantId : null,
+          providerInfo: (u && u.providerData ? u.providerData : []).map((p) => ({
+            providerId: p.providerId,
+            email: p.email
+          }))
+        }
+      };
+      console.error("Firestore Error:", JSON.stringify(errInfo));
+      throw new Error(JSON.stringify(errInfo));
+    }
+
+    let auth;
+    let db;
+    let cfg;
+
+    async function syncProfileDoc(user) {
+      const path = `users/${user.uid}`;
+      const ref = doc(db, "users", user.uid);
+      const nowIso = new Date().toISOString();
+      let existing = null;
+      try {
+        const snap = await getDoc(ref);
+        existing = snap.exists() ? snap.data() : null;
+      } catch (err) {
+        handleFirestoreError(auth, err, "get", path);
+      }
+
+      const payload = {
+        uid: user.uid,
+        displayName: (user.displayName || (user.email ? user.email.split("@")[0] : "Talim User")).slice(0, 100),
+        role: "user",
+        createdAt: existing && existing.createdAt ? existing.createdAt : nowIso,
+        updatedAt: nowIso
+      };
+      if (user.emailVerified && user.email) payload.email = user.email;
+      if (user.photoURL && /^https?:\/\//.test(user.photoURL)) payload.photoURL = user.photoURL.slice(0, 2048);
+      if (existing && typeof existing.nickname === "string") payload.nickname = existing.nickname.slice(0, 60);
+      if (existing && typeof existing.onboardingComplete === "boolean") payload.onboardingComplete = existing.onboardingComplete;
+      if (existing && typeof existing.termsAccepted === "boolean") payload.termsAccepted = existing.termsAccepted;
+      if (existing && (existing.voiceGender === "male" || existing.voiceGender === "female")) payload.voiceGender = existing.voiceGender;
+      if (existing && typeof existing.wakeModeEnabled === "boolean") payload.wakeModeEnabled = existing.wakeModeEnabled;
+
+      try {
+        await setDoc(ref, payload);
+      } catch (err) {
+        handleFirestoreError(auth, err, "write", path);
+      }
+      return payload;
+    }
+
+    async function handoffToAndroid(user) {
+      if (!isAndroidMode) return;
+      if (!/^[a-zA-Z0-9_-]{16,128}$/.test(androidState)) {
+        showStatus("Android sign-in link is missing a valid state token. Please tap Sign In again from the Talim AI app.", "err");
+        return;
+      }
+      showStatus("Completing secure sign-in handoff to Talim AI APK…", "info");
+      const idToken = await user.getIdToken(true);
+      const refreshToken = (user.stsTokenManager && user.stsTokenManager.refreshToken) || user.refreshToken || "";
+      const res = await fetch("/api/auth/handoff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken, refreshToken, state: androidState })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.redirectUrl) {
+        throw new Error(data.error || "Could not prepare Android sign-in handoff.");
+      }
+      returnAppBtn.href = data.redirectUrl;
+      returnAppBtn.classList.remove("hidden");
+      showStatus("Signed in! Returning you to Talim AI app… (Tap 'Open Talim AI App' if it doesn't open automatically.)", "ok");
+      setTimeout(() => { window.location.href = data.redirectUrl; }, 350);
+    }
+
+    async function boot() {
+      const resp = await fetch("/api/config");
+      cfg = await resp.json();
+      if (!resp.ok || !cfg.projectId) {
+        throw new Error("Failed to load Firebase configuration.");
+      }
+      projectFoot.textContent = `Powered by Google Cloud (${cfg.projectId}) · DB: ${cfg.firestoreDatabaseId || "default"}`;
+
+      const app = initializeApp(cfg);
+      auth = getAuth(app);
+      db = cfg.firestoreDatabaseId ? getFirestore(app, cfg.firestoreDatabaseId) : getFirestore(app);
+      googleBtn.disabled = false;
+
+      onAuthStateChanged(auth, async (user) => {
+        if (!user) {
+          signedOutView.classList.remove("hidden");
+          signedInView.classList.remove("show");
+          returnAppBtn.classList.add("hidden");
+          return;
+        }
+        signedOutView.classList.add("hidden");
+        signedInView.classList.add("show");
+        document.getElementById("user-name").textContent = user.displayName || "Talim User";
+        document.getElementById("user-email").textContent = user.email || user.uid;
+        const avatar = document.getElementById("user-photo");
+        if (user.photoURL) {
+          avatar.src = user.photoURL;
+          avatar.classList.remove("hidden");
+        } else {
+          avatar.classList.add("hidden");
+        }
+
+        try {
+          await syncProfileDoc(user);
+          document.getElementById("firestore-status").textContent = "✓ Firestore profile synced (owner-only)";
+        } catch (err) {
+          document.getElementById("firestore-status").textContent = "⚠️ Firestore sync issue — check console";
+          showStatus("Signed in, but Firestore profile sync reported: " + err.message, "err");
+        }
+
+        if (isAndroidMode) {
+          try {
+            await handoffToAndroid(user);
+          } catch (err) {
+            showStatus(err.message, "err");
+          }
+        }
+      });
+    }
+
+    googleBtn.addEventListener("click", async () => {
+      if (!auth) return;
+      googleBtn.disabled = true;
+      showStatus("Opening Google Sign-In…", "info");
+      try {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
+        await signInWithPopup(auth, provider);
+      } catch (err) {
+        const code = err && err.code ? err.code : "";
+        if (
+          code === "auth/popup-blocked" ||
+          code === "auth/popup-closed-by-user" ||
+          code === "auth/cancelled-popup-request" ||
+          code === "auth/unauthorized-domain"
+        ) {
+          openBrowserLink.classList.remove("hidden");
+        }
+        showStatus("Sign-in failed (" + (code || "error") + "): " + (err.message || err), "err");
+      } finally {
+        googleBtn.disabled = false;
+      }
+    });
+
+    signoutBtn.addEventListener("click", async () => {
+      if (!auth) return;
+      await signOut(auth);
+      showStatus("Signed out.", "info");
+    });
+
+    boot().catch((err) => {
+      showStatus("Initialization error: " + err.message, "err");
+      projectFoot.textContent = "Unable to connect to Firebase configuration.";
+    });
+  </script>
+</body>
+</html>

@@ -54,10 +54,13 @@ public class MainActivity extends Activity {
     private VoiceController voice;
     private CameraVisionController cameraVision;
     private DriveBackupManager drive;
+    private FirebaseCloudAuthManager cloudAuth;
     private ScreenAgentController agent;
     private DiagnosticEngine diagnostics;
 
     private Uri pendingOAuthUri;
+    private Uri pendingCloudAuthUri;
+    private String currentUiScreen = "";
     private String pendingExportJson;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -75,6 +78,7 @@ public class MainActivity extends Activity {
         voice = new VoiceController(this, prefs, voicePack);
         cameraVision = new CameraVisionController(this);
         drive = new DriveBackupManager(this, prefs);
+        cloudAuth = new FirebaseCloudAuthManager(this, prefs);
         agent = new ScreenAgentController(gemini, device, prefs, drive);
         diagnostics = new DiagnosticEngine(prefs, device, drive, voice, voicePack);
 
@@ -154,7 +158,7 @@ public class MainActivity extends Activity {
         });
 
         AndroidBridge bridge = new AndroidBridge(
-                this, webView, prefs, device, gemini, agent, voice, voicePack, cameraVision, drive, diagnostics
+                this, webView, prefs, device, gemini, agent, voice, voicePack, cameraVision, drive, cloudAuth, diagnostics
         );
         webView.addJavascriptInterface(bridge, "AndroidBridge");
 
@@ -442,6 +446,10 @@ public class MainActivity extends Activity {
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
         String path = uri.getPath() == null ? "" : uri.getPath();
+        if ("com.talim.ai".equals(scheme) && "auth".equals(host) && path.startsWith("/callback")) {
+            pendingCloudAuthUri = uri;
+            return true;
+        }
         if ("com.talim.ai".equals(scheme) && (path.startsWith("/oauth2redirect") || "oauth2redirect".equals(host))) {
             pendingOAuthUri = uri;
             return true;
@@ -450,37 +458,103 @@ public class MainActivity extends Activity {
     }
 
     private void processPendingOAuthIfAny() {
+        Uri fbUri = pendingCloudAuthUri;
+        if (fbUri != null) {
+            pendingCloudAuthUri = null;
+            new Thread(() -> {
+                JSONObject authRes;
+                try {
+                    authRes = cloudAuth.handleCallback(fbUri);
+                } catch (Throwable t) {
+                    authRes = new JSONObject();
+                    try { authRes.put("ok", false).put("error", "Cloud sign-in callback failed: " + t.getMessage()); }
+                    catch (Exception ignored) {}
+                }
+                final JSONObject finalRes = authRes;
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript("if (window.onNativeFirebaseAuthEvent) window.onNativeFirebaseAuthEvent(" + finalRes + ");", null);
+                        webView.evaluateJavascript("if (window.onNativeFirebaseAuthStatus) window.onNativeFirebaseAuthStatus(" + cloudAuth.getStatusJson() + ");", null);
+                    }
+                });
+                if (finalRes.optBoolean("ok", false)) {
+                    try {
+                        JSONObject restored = cloudAuth.restoreBackupFromFirestore();
+                        runOnUiThread(() -> {
+                            if (webView != null) {
+                                webView.evaluateJavascript("if (window.onNativeFirebaseRestoreResult) window.onNativeFirebaseRestoreResult(" + restored + ");", null);
+                                webView.evaluateJavascript("if (window.onNativeFirebaseAuthStatus) window.onNativeFirebaseAuthStatus(" + cloudAuth.getStatusJson() + ");", null);
+                            }
+                        });
+                    } catch (Throwable ignored) {}
+                }
+            }, "TalimCloudAuthCallback").start();
+        }
+
         Uri uri = pendingOAuthUri;
         if (uri == null) return;
         pendingOAuthUri = null;
         new Thread(() -> {
-            JSONObject authRes = drive.handleOAuthCallback(uri);
-            if (authRes.optBoolean("ok", false)) {
-                prefs.putBoolean(SecurePrefs.K_ONBOARD_GOOGLE_DONE, true);
+            JSONObject authRes;
+            try {
+                authRes = drive.handleOAuthCallback(uri);
+                if (authRes.optBoolean("ok", false)) {
+                    prefs.putBoolean(SecurePrefs.K_ONBOARD_GOOGLE_DONE, true);
+                }
+            } catch (Throwable t) {
+                authRes = new JSONObject();
+                try {
+                    authRes.put("ok", false).put("error", "Google sign-in callback failed: " + t.getMessage());
+                } catch (Exception ignored) {}
             }
+            final JSONObject result = authRes;
             runOnUiThread(() -> {
                 if (webView != null) {
-                    webView.evaluateJavascript("if (window.onNativeGoogleAuthEvent) window.onNativeGoogleAuthEvent(" + authRes.toString() + ");", null);
+                    webView.evaluateJavascript("if (window.onNativeGoogleAuthEvent) window.onNativeGoogleAuthEvent(" + result + ");", null);
                 }
             });
-            if (authRes.optBoolean("ok", false)) {
-                JSONObject restored = drive.restoreBackupFromDrive();
+            if (result.optBoolean("ok", false)) {
                 try {
+                    JSONObject restored = drive.restoreBackupFromDrive();
                     restored.put("fromLogin", true);
                     restored.put("autoOnlyIfEmpty", false);
-                } catch (Exception ignored) {}
-                runOnUiThread(() -> {
-                    if (webView != null) {
-                        webView.evaluateJavascript("if (window.onNativeDriveRestoreResult) window.onNativeDriveRestoreResult(" + restored.toString() + ");", null);
-                        webView.evaluateJavascript("if (window.onNativeDriveStatus) window.onNativeDriveStatus(" + drive.getStatusJson().toString() + ");", null);
-                    }
-                });
+                    runOnUiThread(() -> {
+                        if (webView != null) {
+                            webView.evaluateJavascript("if (window.onNativeDriveRestoreResult) window.onNativeDriveRestoreResult(" + restored + ");", null);
+                            webView.evaluateJavascript("if (window.onNativeDriveStatus) window.onNativeDriveStatus(" + drive.getStatusJson() + ");", null);
+                        }
+                    });
+                } catch (Throwable t) {
+                    JSONObject restoreError = new JSONObject();
+                    try {
+                        restoreError.put("ok", false)
+                                .put("error", "Signed in, but Drive restore failed: " + t.getMessage())
+                                .put("fromLogin", true)
+                                .put("autoOnlyIfEmpty", false);
+                    } catch (Exception ignored) {}
+                    runOnUiThread(() -> {
+                        if (webView != null) {
+                            webView.evaluateJavascript("if (window.onNativeDriveRestoreResult) window.onNativeDriveRestoreResult(" + restoreError + ");", null);
+                            webView.evaluateJavascript("if (window.onNativeDriveStatus) window.onNativeDriveStatus(" + drive.getStatusJson() + ");", null);
+                        }
+                    });
+                }
             }
         }, "TalimOAuthCallback").start();
     }
 
     private void refreshSessionAndQueueAsync() {
-        // v1.5.0: strictly local-first offline-isolated startup — zero background login/network calls on launch
+        if (cloudAuth != null && cloudAuth.isSignedIn()) {
+            new Thread(() -> {
+                cloudAuth.ensureValidIdToken();
+                final JSONObject status = cloudAuth.getStatusJson();
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript("if (window.onNativeFirebaseAuthStatus) window.onNativeFirebaseAuthStatus(" + status + ");", null);
+                    }
+                });
+            }, "TalimFbRefresh").start();
+        }
     }
 
     @Override
@@ -496,7 +570,16 @@ public class MainActivity extends Activity {
         refreshSessionAndQueueAsync();
     }
 
+    public void setCurrentUiScreen(String screenId) {
+        currentUiScreen = screenId == null ? "" : screenId;
+    }
+
     @Override public void onBackPressed() {
+        // Required Sign-Up/Sign-In gate cannot be bypassed with Back
+        if ("screen-auth".equals(currentUiScreen)) {
+            moveTaskToBack(true);
+            return;
+        }
         if (webView != null && webView.canGoBack()) webView.goBack();
         else super.onBackPressed();
     }

@@ -1075,9 +1075,56 @@
     <!-- ================================================================
          SCREEN 1: STEP 1 — LOCAL PROFILE SETUP (NO LOGIN WALL!)
          ================================================================ -->
-    <section id="screen-login" class="screen active">
+    <!-- ================================================================
+         SCREEN 0: REQUIRED GOOGLE CLOUD SIGN UP / SIGN IN GATE (FIREBASE AUTH)
+         ================================================================ -->
+    <section id="screen-auth" class="screen active">
       <div>
-        <div class="login-top-badge">Step 1 of 4 · Local Only</div>
+        <div class="login-top-badge">Google Cloud · Firebase Auth</div>
+        <h1 class="login-title">Sign Up &amp; Sign In</h1>
+      </div>
+
+      <div class="glass" style="padding:22px 20px; border-radius:24px; margin:16px 0; text-align:center;">
+        <div style="width:76px; height:76px; margin:0 auto 14px; border-radius:50%; padding:8px; display:grid; place-items:center; background:rgba(15,10,18,0.85); border:2px solid var(--accent); box-shadow:0 0 24px rgba(255,66,78,0.28);">
+          <svg viewBox="0 0 160 160" width="100%" height="100%" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Talim AI logo" style="display:block;">
+            <rect x="56" y="16" width="48" height="12" rx="6" fill="var(--accent, #ff424e)"/>
+            <rect x="19" y="44" width="12" height="28" rx="5" fill="#CBD5E1"/>
+            <rect x="129" y="44" width="12" height="28" rx="5" fill="#CBD5E1"/>
+            <rect x="32" y="30" width="96" height="60" rx="28" fill="#F8FAFC"/>
+            <rect x="43" y="44" width="74" height="32" rx="16" fill="#111827"/>
+            <rect x="59" y="56" width="14" height="8" rx="4" fill="var(--accent, #ff4d4f)"/>
+            <rect x="91" y="56" width="14" height="8" rx="4" fill="var(--accent, #ff4d4f)"/>
+            <path d="M45 98h70c5 26-7 48-35 48s-40-22-35-48z" fill="#E2E8F0"/>
+            <ellipse cx="29" cy="120" rx="9" ry="19" fill="#F1F5F9"/>
+            <ellipse cx="131" cy="120" rx="9" ry="19" fill="#F1F5F9"/>
+            <circle cx="80" cy="121" r="13" fill="#1E293B"/>
+            <circle cx="80" cy="121" r="8" fill="var(--accent, #ff424e)"/>
+            <circle cx="77" cy="118.5" r="2.5" fill="#FFFFFF" opacity="0.85"/>
+          </svg>
+        </div>
+
+        <h3 style="font-size:18px; font-weight:700; margin-bottom:6px;">Create your Talim AI Account</h3>
+        <p style="font-size:12.5px; color:var(--text-secondary); line-height:1.48; margin-bottom:16px;">
+          Sign up or sign in securely with Google Cloud (Firebase Auth). Your profile &amp; backups sync privately to Firestore — your Gemini API key stays encrypted on this device only.
+        </p>
+
+        <button class="glass-btn primary" id="fb-auth-signin-btn" style="width:100%; padding:13px 16px; font-size:14px; font-weight:700;" onclick="startFirebaseSignInUI()">
+          Continue with Google (Sign Up / Sign In)
+        </button>
+
+        <div id="fb-auth-status" style="display:none; margin-top:12px; padding:10px 12px; border-radius:12px; font-size:12px; line-height:1.4; text-align:left; background:rgba(0,0,0,0.28); border:1px solid var(--glass-border);"></div>
+
+        <div style="margin-top:14px; text-align:left; font-size:11.5px; color:var(--text-secondary); line-height:1.6; padding:10px 12px; border-radius:12px; background:rgba(0,0,0,0.18); border:1px solid rgba(255,255,255,0.08);">
+          <div>• One-tap Google Sign-Up (opens secure Chrome sign-in)</div>
+          <div>• Owner-only Firestore cloud backup &amp; auto-restore</div>
+          <div>• Required once — stays logged in across restarts</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-login" class="screen">
+      <div>
+        <div class="login-top-badge">Step 2 of 4 · Customize Profile</div>
         <h1 class="login-title">Meet Talim AI</h1>
       </div>
 
@@ -1120,7 +1167,7 @@
         </div>
         <button class="glass-btn primary" style="width:100%; margin-top:4px;" onclick="completeProfileOnboardingStep()">Next: Terms &amp; Permissions →</button>
         <div style="font-size:10.5px; color:var(--text-secondary); margin-top:9px; text-align:center; line-height:1.35;">
-          Zero login wall · No Google account or cloud server required.
+          Secured with Google Cloud (Firebase Auth) · API key stays device-local.
         </div>
       </div>
     </section>
@@ -1424,6 +1471,7 @@
           <input type="checkbox" id="vision-screen-toggle" checked onchange="toggleVisionScreen(this.checked)" />
           Include Screenshot Vision (Android 11+) for images &amp; non-text apps
         </label>
+        <div id="fg-pkg-diag" style="margin-top:8px; font-size:11px; color:var(--text-secondary); padding:7px 10px; border-radius:10px; background:rgba(0,0,0,0.18); border:1px solid rgba(255,255,255,0.08);">Foreground: checking… · Talk Mode: OFF</div>
         <div id="screen-read-output" style="margin-top:8px; font-size:12px; line-height:1.45; color:var(--text-primary); display:none; padding:10px; border-radius:12px; background:rgba(0,0,0,0.22); border:1px solid var(--glass-border);"></div>
       </div>
 
@@ -1521,6 +1569,21 @@
           <button class="glass-btn" style="font-size:12px;" onclick="openDisclosureModal()">Terms</button>
         </div>
         <button class="glass-btn primary" style="width:100%;" onclick="saveProfile()">Save Profile</button>
+      </div>
+
+      <!-- Google Cloud Account & Firestore Sync -->
+      <div class="glass" style="padding:16px; margin-bottom:14px;">
+        <div class="section-head" style="margin-top:0;">
+          <h4>☁️ Google Cloud Account</h4>
+          <span class="badge-pill" id="fb-prof-badge">Signed Out</span>
+        </div>
+        <div id="fb-prof-email" style="font-size:12.5px; font-weight:600; margin-bottom:4px;">Not signed in</div>
+        <div id="fb-prof-detail" style="font-size:11px; color:var(--text-secondary); margin-bottom:10px;">Firebase Auth · Firestore talim-ai-db</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="glass-btn primary" style="flex:1; font-size:12px;" onclick="syncFirebaseBackupNowUI()">☁️ Sync Now</button>
+          <button class="glass-btn" style="flex:1; font-size:12px;" onclick="restoreFirebaseBackupNowUI()">↻ Restore</button>
+          <button class="glass-btn" style="font-size:12px; border-color:rgba(255,77,79,0.5);" onclick="logoutUser()">Sign Out</button>
+        </div>
       </div>
 
       <!-- 7 Premium Themes -->
@@ -1809,10 +1872,13 @@
       document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
       document.getElementById(id).classList.add("active");
       const nav = document.getElementById("bottom-nav");
-      if (id === "screen-login" || id === "screen-api-setup" || id === "screen-perm-setup") {
+      if (id === "screen-auth" || id === "screen-login" || id === "screen-api-setup" || id === "screen-perm-setup") {
         nav.classList.remove("visible");
       } else {
         nav.classList.add("visible");
+      }
+      if (isNativeBridgeLive() && window.AndroidBridge.setCurrentUiScreen) {
+        try { window.AndroidBridge.setCurrentUiScreen(id); } catch (e) {}
       }
       document.querySelectorAll(".nav-item").forEach(b => {
         b.classList.toggle("active", b.dataset.target === id);
@@ -2055,8 +2121,18 @@
     }
 
     function logoutUser() {
-      signOutGoogleDriveUI();
-      showToast("Signed out — local data remains safe on this phone.");
+      try { signOutGoogleDriveUI(); } catch (e) {}
+      if (isNativeBridgeLive() && window.AndroidBridge.signOutFirebase) {
+        try {
+          const st = JSON.parse(window.AndroidBridge.signOutFirebase());
+          updateFirebaseAuthUI(st);
+        } catch (e) {}
+      } else {
+        localStorage.removeItem("talim_fb_web_signed_in");
+        updateFirebaseAuthUI({ signedIn: false, status: "Signed Out", email: "" });
+      }
+      goScreen("screen-auth");
+      showToast("Signed out. Sign in with Google to continue.");
     }
 
     function exportBackupJsonUI() {
@@ -3519,6 +3595,15 @@
         if (window.AndroidBridge.isTalkModeOrbActive) {
           syncTalkModeButtons(!!window.AndroidBridge.isTalkModeOrbActive());
         }
+        const fgEl = document.getElementById("fg-pkg-diag");
+        if (fgEl) {
+          const pkg = s.foreground_package || "Unknown";
+          const vcOn = !!(s.voice_control_enabled || (window.AndroidBridge.isTalkModeOrbActive && window.AndroidBridge.isTalkModeOrbActive()));
+          fgEl.textContent = "Foreground: " + pkg + " · Talk Mode: " + (vcOn ? "ON" : "OFF");
+        }
+        if (window.AndroidBridge.getFirebaseAuthStatusJson) {
+          try { updateFirebaseAuthUI(JSON.parse(window.AndroidBridge.getFirebaseAuthStatusJson())); } catch (e) {}
+        }
         saveLocalState();
         renderPermissions();
       } catch (e) {}
@@ -3985,7 +4070,138 @@
       if (!callAndroidBridge("openInstallTtsData")) showToast("Voice install requires Android APK.");
     }
 
-    // Boot (Step 1 Google -> Step 2 Terms Disclosure -> Step 3 Gemini API Key -> Home)
+    // ---- Google Cloud / Firebase Auth & Firestore Sync ----
+    const CLOUD_AUTH_URL = "https://talim-ai-auth-614096519254.asia-southeast1.run.app";
+
+    function showFbAuthStatus(msg, isError) {
+      const box = document.getElementById("fb-auth-status");
+      if (!box) return;
+      box.style.display = "block";
+      box.style.borderColor = isError ? "rgba(251,113,133,0.55)" : "rgba(74,222,128,0.45)";
+      box.style.color = isError ? "#fecdd3" : "#bbf7d0";
+      box.textContent = msg;
+    }
+
+    function updateFirebaseAuthUI(st) {
+      if (!st) return;
+      window._fbAuthSignedIn = !!st.signedIn;
+      const badge = document.getElementById("fb-prof-badge");
+      const emailEl = document.getElementById("fb-prof-email");
+      const detEl = document.getElementById("fb-prof-detail");
+      if (badge) badge.textContent = st.status || (st.signedIn ? "Cloud Connected" : "Signed Out");
+      if (emailEl) emailEl.textContent = st.signedIn ? (st.email || st.displayName || st.uid) : "Not signed in";
+      if (detEl) {
+        if (st.signedIn) {
+          const ts = st.lastSyncMs > 0 ? ("Last sync: " + new Date(st.lastSyncMs).toLocaleTimeString()) : "Ready to sync";
+          const errTxt = st.lastError ? (" · ⚠️ " + st.lastError) : "";
+          detEl.textContent = (st.displayName ? st.displayName + " · " : "") + ts + errTxt;
+        } else {
+          detEl.textContent = "Sign in required · Firestore " + (st.databaseId || "talim-ai-db");
+        }
+      }
+      if (st.signedIn && st.displayName && (!state.profile.name || state.profile.name === "Taleem")) {
+        state.profile.name = st.displayName;
+        const obNameEl = document.getElementById("onboard-name");
+        if (obNameEl && !obNameEl.value) obNameEl.value = st.displayName;
+        renderProfile();
+      }
+    }
+
+    function startFirebaseSignInUI() {
+      const btn = document.getElementById("fb-auth-signin-btn");
+      if (isNativeBridgeLive() && window.AndroidBridge.startFirebaseSignIn) {
+        try {
+          if (btn) btn.disabled = true;
+          showFbAuthStatus("Opening secure Google Cloud Sign-In in Chrome…", false);
+          const res = JSON.parse(window.AndroidBridge.startFirebaseSignIn());
+          if (!res.ok) {
+            showFbAuthStatus(res.error || "Could not open Google Sign-In.", true);
+          }
+        } catch (e) {
+          showFbAuthStatus("Sign-In error: " + e.message, true);
+        } finally {
+          setTimeout(() => { if (btn) btn.disabled = false; }, 1200);
+        }
+        return;
+      }
+      // Browser preview fallback points directly to the live Cloud Run Firebase Auth page.
+      showFbAuthStatus("Opening Google Cloud Sign-In page… (Full APK handoff runs inside Android.)", false);
+      window.open(CLOUD_AUTH_URL, "_blank", "noopener,noreferrer");
+    }
+
+    window.onNativeFirebaseAuthStatus = function(st) {
+      updateFirebaseAuthUI(st);
+    };
+
+    window.onNativeFirebaseAuthEvent = function(res) {
+      if (!res || !res.ok) {
+        showFbAuthStatus((res && res.error) || "Google Cloud Sign-In failed. Please retry.", true);
+        showToast((res && res.error) || "Sign-In failed");
+        goScreen("screen-auth");
+        return;
+      }
+      window._fbAuthSignedIn = true;
+      if (res.displayName) {
+        state.profile.name = res.displayName;
+        const obNameEl = document.getElementById("onboard-name");
+        if (obNameEl) obNameEl.value = res.displayName;
+      }
+      saveLocalState();
+      renderProfile();
+      showFbAuthStatus("Signed in as " + (res.email || res.displayName || "Google user") + " ✓", false);
+      showToast("Welcome " + (res.displayName || res.email || "") + "!");
+
+      const obDone = isNativeBridgeLive() && window.AndroidBridge.isOnboardingComplete
+        ? !!window.AndroidBridge.isOnboardingComplete()
+        : (localStorage.getItem("talim_onboarding_complete_v150") === "true");
+      if (obDone) {
+        goScreen("screen-home");
+        scheduleAutoRescan("firebase_signin");
+      } else {
+        goScreen("screen-login");
+      }
+    };
+
+    function syncFirebaseBackupNowUI() {
+      if (!isNativeBridgeLive() || !window.AndroidBridge.syncFirebaseBackupAsync) {
+        return showToast("Cloud sync runs inside the Android APK.");
+      }
+      const obj = buildBackupPayloadObject();
+      const json = JSON.stringify(obj);
+      const count = (obj.history || []).length + (obj.memories || []).length + (obj.messages || []).length;
+      window.AndroidBridge.syncFirebaseBackupAsync(json, count);
+      showToast("Syncing to Firestore (talim-ai-db)…");
+    }
+
+    function restoreFirebaseBackupNowUI() {
+      if (!isNativeBridgeLive() || !window.AndroidBridge.restoreFirebaseBackupAsync) {
+        return showToast("Cloud restore runs inside the Android APK.");
+      }
+      window.AndroidBridge.restoreFirebaseBackupAsync();
+      showToast("Checking Firestore backup…");
+    }
+
+    window.onNativeFirebaseSyncResult = function(res) {
+      if (res && res.ok) showToast("☁️ Cloud synced (" + (res.itemCount || 0) + " items) ✓");
+      else showToast("⚠️ " + ((res && res.error) || "Cloud sync failed"));
+    };
+
+    window.onNativeFirebaseRestoreResult = function(res) {
+      if (!res || !res.ok || !res.found || !res.payload) {
+        if (res && !res.ok && res.error) showToast("⚠️ " + res.error);
+        return;
+      }
+      try {
+        const parsed = JSON.parse(res.payload);
+        if (parsed && parsed.schema === "talim_backup_v1") {
+          promptOrApplyRestore(parsed, "Firestore", true);
+        }
+      } catch (e) {
+        showToast("Cloud restore parse error: " + e.message);
+      }
+    };
+
+    // Boot (Required Firebase Auth Gate -> Profile -> Terms -> Gemini API Key -> Permissions -> Home)
     loadLocalState();
     loadVoicePrefs();
     loadNativeDefaults();
@@ -4021,13 +4237,18 @@
         if (obNickEl) obNickEl.value = state.profile.nickname || "";
         renderProfile();
 
-        if (defs.onboardingComplete) {
+        if (defs.firebaseAuth) updateFirebaseAuthUI(defs.firebaseAuth);
+        if (!defs.firebaseAuth || !defs.firebaseAuth.signedIn) {
+          goScreen("screen-auth");
+        } else if (defs.onboardingComplete) {
           goScreen("screen-home");
           if (!defs.termsAccepted) openDisclosureModal();
         } else {
           goScreen("screen-login");
         }
-        scheduleLocalAndDriveBackup("boot");
+        if (defs.firebaseAuth && defs.firebaseAuth.signedIn) {
+          scheduleLocalAndDriveBackup("boot");
+        }
       } catch (e) {}
       setTimeout(() => runSelfScan({ verifyNetwork: false, silent: true }), 450);
     } else {
@@ -4036,7 +4257,9 @@
       const obNickEl = document.getElementById("onboard-nickname");
       if (obNameEl) obNameEl.value = state.profile.name || "";
       if (obNickEl) obNickEl.value = state.profile.nickname || "";
-      if (obDone) {
+      if (localStorage.getItem("talim_fb_web_signed_in") !== "true") {
+        goScreen("screen-auth");
+      } else if (obDone) {
         goScreen("screen-home");
         if (!isTermsAcceptedLocal()) openDisclosureModal();
       } else {

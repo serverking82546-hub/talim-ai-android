@@ -41,6 +41,20 @@ public class SecurePrefs {
     public static final String K_GOOGLE_USER_NAME = "google_user_name";
     public static final String K_GOOGLE_PKCE_VERIFIER = "google_pkce_verifier";
 
+    // Google Cloud / Firebase Auth session & Firestore sync telemetry
+    public static final String K_FB_UID = "fb_uid";
+    public static final String K_FB_EMAIL = "fb_email";
+    public static final String K_FB_NAME = "fb_display_name";
+    public static final String K_FB_PHOTO_URL = "fb_photo_url";
+    public static final String K_FB_ID_TOKEN = "fb_id_token";
+    public static final String K_FB_REFRESH_TOKEN = "fb_refresh_token";
+    public static final String K_FB_EXPIRES_AT_MS = "fb_expires_at_ms";
+    public static final String K_FB_AUTH_STATE = "fb_auth_state_nonce";
+    public static final String K_FB_CREATED_AT = "fb_created_at_iso";
+    public static final String K_FB_LAST_SYNC_MS = "fb_last_sync_ms";
+    public static final String K_FB_LAST_ERROR = "fb_last_error";
+    public static final String K_FB_LAST_STATUS = "fb_last_status";
+
     // Real Drive backup telemetry
     public static final String K_DRIVE_FILE_ID = "drive_backup_file_id";
     public static final String K_DRIVE_LAST_BACKUP_MS = "drive_last_backup_ms";
@@ -76,6 +90,21 @@ public class SecurePrefs {
 
     public SecurePrefs(Context context) {
         this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public void clearFirebaseSession() {
+        prefs.edit()
+                .remove(K_FB_UID)
+                .remove(K_FB_EMAIL)
+                .remove(K_FB_NAME)
+                .remove(K_FB_PHOTO_URL)
+                .remove(K_FB_ID_TOKEN)
+                .remove(K_FB_REFRESH_TOKEN)
+                .remove(K_FB_EXPIRES_AT_MS)
+                .remove(K_FB_AUTH_STATE)
+                .putString(K_FB_LAST_STATUS, "Signed Out")
+                .putString(K_FB_LAST_ERROR, "")
+                .apply();
     }
 
     public void clearGoogleSession() {

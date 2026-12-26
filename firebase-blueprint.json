@@ -1,0 +1,153 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated Talim AI user profile and preferences stored privately per Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner (immutable).",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in the assistant header and profile.",
+          "maxLength": 100
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Optional preferred nickname for Talim AI greetings.",
+          "maxLength": 60
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email (private to owner only).",
+          "maxLength": 320
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "HTTPS avatar URL or empty string.",
+          "maxLength": 2048
+        },
+        "role": {
+          "type": "string",
+          "description": "Fixed lowest-privilege role ('user'). Immutable by clients.",
+          "pattern": "^user$"
+        },
+        "onboardingComplete": {
+          "type": "boolean",
+          "description": "Whether initial Talim AI setup has been completed."
+        },
+        "termsAccepted": {
+          "type": "boolean",
+          "description": "Whether the user accepted Terms and Permissions Disclosure."
+        },
+        "voiceGender": {
+          "type": "string",
+          "description": "Preferred Indian TTS voice gender ('male' or 'female').",
+          "pattern": "^(male|female)$"
+        },
+        "wakeModeEnabled": {
+          "type": "boolean",
+          "description": "Whether hands-free Talim Talk Mode preference is enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO-8601 creation timestamp or Firestore timestamp (immutable).",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO-8601 last-update timestamp or Firestore timestamp.",
+          "maxLength": 64
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserBackup": {
+      "title": "User Backup",
+      "description": "Private snapshot of chat history, memories, and preferences synced for the authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner (immutable).",
+          "maxLength": 128
+        },
+        "version": {
+          "type": "string",
+          "description": "Backup schema/app version string.",
+          "maxLength": 32
+        },
+        "compressedPayload": {
+          "type": "string",
+          "description": "JSON or gzip+base64 encoded backup payload (no API keys stored).",
+          "maxLength": 800000
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short human-readable summary of backup contents.",
+          "maxLength": 500
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Number of history/memory items contained in the backup."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO-8601 update timestamp or Firestore timestamp.",
+          "maxLength": 64
+        }
+      },
+      "required": ["uid", "version", "compressedPayload", "itemCount", "updatedAt"]
+    },
+    "HistoryEntry": {
+      "title": "History Entry",
+      "description": "Individual chat or voice command log entry owned by the authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner (immutable).",
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "description": "Message speaker/type ('user', 'assistant', 'voice', or 'system').",
+          "pattern": "^(user|assistant|voice|system)$"
+        },
+        "text": {
+          "type": "string",
+          "description": "Message or command text.",
+          "maxLength": 10000
+        },
+        "source": {
+          "type": "string",
+          "description": "Origin channel ('android', 'orb', 'web', 'voice', or 'chat').",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO-8601 creation timestamp or Firestore timestamp (immutable).",
+          "maxLength": 64
+        }
+      },
+      "required": ["uid", "role", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Private authenticated user profile and non-secret settings (API keys are never stored in Firestore)."
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": "UserBackup",
+      "description": "Private encrypted-in-transit backup snapshot per user (e.g., backupId 'latest')."
+    },
+    "/users/{userId}/history/{entryId}": {
+      "schema": "HistoryEntry",
+      "description": "Private per-user chat and voice command logs."
+    }
+  }
+}

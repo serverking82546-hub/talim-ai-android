@@ -28,3 +28,5 @@ signing.properties
 captures/
 .externalNativeBuild/
 .cxx/
+node_modules/
+cloud-auth/node_modules/

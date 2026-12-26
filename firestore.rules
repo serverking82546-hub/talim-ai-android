@@ -1,0 +1,174 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection /users/{userId} (ID: Firebase Auth UID)
+//   fields: uid (string, required, immutable, == userId == request.auth.uid, <= 128),
+//           displayName (string, required, 1..100),
+//           nickname (string, optional, <= 60),
+//           email (string, optional, valid email <= 320, immutable if set, must match verified token email),
+//           photoURL (string, optional, empty or https/http URL <= 2048),
+//           role (string, required, immutable, fixed 'user'),
+//           onboardingComplete (bool, optional),
+//           termsAccepted (bool, optional),
+//           voiceGender (string, optional, 'male' or 'female'),
+//           wakeModeEnabled (bool, optional),
+//           createdAt (timestamp or ISO string <= 64, required, immutable),
+//           updatedAt (timestamp or ISO string <= 64, required)
+//   Note: Gemini API keys are strictly device-local and are NEVER stored in Firestore.
+//
+// - Subcollection /users/{userId}/backups/{backupId} (ID: 'latest' or alphanumeric backup ID <= 64)
+//   fields: uid (string, required, immutable, == userId == request.auth.uid, <= 128),
+//           version (string, required, 1..32),
+//           compressedPayload (string, required, <= 800000),
+//           summary (string, optional, <= 500),
+//           itemCount (int, required, 0..100000),
+//           updatedAt (timestamp or ISO string <= 64, required)
+//
+// - Subcollection /users/{userId}/history/{entryId} (ID: entry ID <= 128)
+//   fields: uid (string, required, immutable, == userId == request.auth.uid, <= 128),
+//           role (string, required, 'user'|'assistant'|'voice'|'system'),
+//           text (string, required, 1..10000),
+//           source (string, optional, <= 32),
+//           createdAt (timestamp or ISO string <= 64, required, immutable)
+//
+// Access Matrix:
+// - /users/{userId}
+//   get, delete: owner only (request.auth.uid == userId)
+//   list: denied (private PII; no cross-user enumeration)
+//   create: owner only, uid == userId, role == 'user', email matches verified auth token email if present, valid schema & sizes
+//   update: owner only, valid schema & sizes, immutable uid/role/createdAt/email
+// - /users/{userId}/backups/{backupId}
+//   get, list, delete: owner only
+//   create: owner only, backupId <= 64, uid == userId, valid schema & sizes
+//   update: owner only, valid schema & sizes, immutable uid
+// - /users/{userId}/history/{entryId}
+//   get, list, delete: owner only
+//   create: owner only, entryId <= 128, uid == userId, valid schema & sizes
+//   update: owner only, valid schema & sizes, immutable uid/createdAt
+// - All other paths: denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 320
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidPhotoUrl(url) {
+      return url is string
+        && url.size() <= 2048
+        && (url == '' || url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidTimeValue(val) {
+      return val is timestamp || (val is string && val.size() >= 10 && val.size() <= 64);
+    }
+
+    function isValidTokenEmail(email) {
+      return isValidEmail(email)
+        && request.auth.token.email_verified == true
+        && email == request.auth.token.email;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return hasRequiredFields(data, ['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(data, [
+          'uid', 'displayName', 'nickname', 'email', 'photoURL',
+          'role', 'onboardingComplete', 'termsAccepted',
+          'voiceGender', 'wakeModeEnabled', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid == userId
+        && data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100
+        && (!('nickname' in data) || (data.nickname is string && data.nickname.size() <= 60))
+        && (!('email' in data) || isValidTokenEmail(data.email))
+        && (!('photoURL' in data) || isValidPhotoUrl(data.photoURL))
+        && data.role is string && data.role == 'user'
+        && (!('onboardingComplete' in data) || data.onboardingComplete is bool)
+        && (!('termsAccepted' in data) || data.termsAccepted is bool)
+        && (!('voiceGender' in data) || (data.voiceGender is string && data.voiceGender.matches("^(male|female)$")))
+        && (!('wakeModeEnabled' in data) || data.wakeModeEnabled is bool)
+        && isValidTimeValue(data.createdAt)
+        && isValidTimeValue(data.updatedAt);
+    }
+
+    function isValidBackup(data, userId) {
+      return hasRequiredFields(data, ['uid', 'version', 'compressedPayload', 'itemCount', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['uid', 'version', 'compressedPayload', 'summary', 'itemCount', 'updatedAt'])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid == userId
+        && data.version is string && data.version.size() > 0 && data.version.size() <= 32
+        && data.compressedPayload is string && data.compressedPayload.size() <= 800000
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 500))
+        && data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 100000
+        && isValidTimeValue(data.updatedAt);
+    }
+
+    function isValidHistoryEntry(data, userId) {
+      return hasRequiredFields(data, ['uid', 'role', 'text', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['uid', 'role', 'text', 'source', 'createdAt'])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid == userId
+        && data.role is string && data.role.matches("^(user|assistant|voice|system)$")
+        && data.text is string && data.text.size() > 0 && data.text.size() <= 10000
+        && (!('source' in data) || (data.source is string && data.source.size() <= 32))
+        && isValidTimeValue(data.createdAt);
+    }
+
+    match /users/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && userId.size() > 0 && userId.size() <= 128
+        && isValidUserProfile(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidUserProfile(request.resource.data, userId)
+        && areImmutableFieldsUnchanged(['uid', 'role', 'createdAt', 'email']);
+
+      match /backups/{backupId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && backupId.size() > 0 && backupId.size() <= 64
+          && backupId.matches("^[a-zA-Z0-9_-]+$")
+          && isValidBackup(request.resource.data, userId);
+        allow update: if isOwner(userId)
+          && isValidBackup(request.resource.data, userId)
+          && areImmutableFieldsUnchanged(['uid']);
+      }
+
+      match /history/{entryId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && entryId.size() > 0 && entryId.size() <= 128
+          && entryId.matches("^[a-zA-Z0-9_-]+$")
+          && isValidHistoryEntry(request.resource.data, userId);
+        allow update: if isOwner(userId)
+          && isValidHistoryEntry(request.resource.data, userId)
+          && areImmutableFieldsUnchanged(['uid', 'createdAt']);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -31,13 +31,14 @@ public class AndroidBridge {
     private final VoicePackManager voicePack;
     private final CameraVisionController cameraVision;
     private final DriveBackupManager drive;
+    private final FirebaseCloudAuthManager cloudAuth;
     private final DiagnosticEngine diagnostics;
 
     public AndroidBridge(
             MainActivity activity, WebView webView, SecurePrefs prefs, DeviceController device,
             GeminiClient gemini, ScreenAgentController agent, VoiceController voice,
             VoicePackManager voicePack, CameraVisionController cameraVision,
-            DriveBackupManager drive, DiagnosticEngine diagnostics
+            DriveBackupManager drive, FirebaseCloudAuthManager cloudAuth, DiagnosticEngine diagnostics
     ) {
         this.activity = activity;
         this.webView = webView;
@@ -49,6 +50,7 @@ public class AndroidBridge {
         this.voicePack = voicePack;
         this.cameraVision = cameraVision;
         this.drive = drive;
+        this.cloudAuth = cloudAuth;
         this.diagnostics = diagnostics;
     }
 
@@ -65,14 +67,49 @@ public class AndroidBridge {
     }
 
     // -------------------------------------------------------------------------
-    // HEALTH CHECK, API-KEY-ONLY ONBOARDING & TERMS DISCLOSURE
+    // HEALTH CHECK, GOOGLE CLOUD AUTH, ONBOARDING & TERMS DISCLOSURE
     // -------------------------------------------------------------------------
 
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.6.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.7.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public void setCurrentUiScreen(String screenId) {
+        activity.setCurrentUiScreen(screenId);
+    }
+
+    @JavascriptInterface public String startFirebaseSignIn() {
+        try { return cloudAuth.startSignIn().toString(); }
+        catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String signOutFirebase() {
+        try { return cloudAuth.signOut().toString(); }
+        catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String getFirebaseAuthStatusJson() {
+        try { return cloudAuth.getStatusJson().toString(); }
+        catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public void syncFirebaseBackupAsync(String payloadJson, int itemCount) {
+        new Thread(() -> {
+            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.7.0");
+            emitJs("onNativeFirebaseSyncResult", res.toString());
+            emitJs("onNativeFirebaseAuthStatus", cloudAuth.getStatusJson().toString());
+        }, "TalimFbSync").start();
+    }
+
+    @JavascriptInterface public void restoreFirebaseBackupAsync() {
+        new Thread(() -> {
+            JSONObject res = cloudAuth.restoreBackupFromFirestore();
+            emitJs("onNativeFirebaseRestoreResult", res.toString());
+            emitJs("onNativeFirebaseAuthStatus", cloudAuth.getStatusJson().toString());
+        }, "TalimFbRestore").start();
     }
 
     @JavascriptInterface public String saveLocalOnboardingProfile(String name, String nickname) {
@@ -365,6 +402,7 @@ public class AndroidBridge {
                     .put("wakeSessionState", voice.getSessionState())
                     .put("orbRunning", FloatingOrbService.isRunning())
                     .put("talkModeActive", FloatingOrbService.isTalkModeActive())
+                    .put("firebaseAuth", cloudAuth.getStatusJson())
                     .put("driveStatus", drive.getStatusJson())
                     .toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
