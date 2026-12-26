@@ -59,6 +59,69 @@ public class ScreenAgentController {
             String text = rawText.trim();
             String q = text.toLowerCase(Locale.ROOT).replaceAll("[.!?।,]+$", "").trim();
 
+            // 0. Instant Device Controls: Volume, Brightness, Media & Flashlight (work everywhere — even without Accessibility!)
+            if (device != null) {
+                if (q.matches(".*(volume|vol|awaz|awaaz|sound|आवाज़|आवाज|वॉल्यूम|silent\\s+karo).*")) {
+                    int stream = android.media.AudioManager.STREAM_MUSIC;
+                    if (q.contains("ring")) stream = android.media.AudioManager.STREAM_RING;
+                    else if (q.contains("alarm")) stream = android.media.AudioManager.STREAM_ALARM;
+                    else if (q.contains("notification")) stream = android.media.AudioManager.STREAM_NOTIFICATION;
+
+                    String volMode = null;
+                    java.util.regex.Matcher pctM = java.util.regex.Pattern.compile("(\\d{1,3})\\s*(?:%|percent|प्रतिशत)?").matcher(q);
+                    if (q.matches(".*(unmute|chalu|on\\s+karo).*")) volMode = "unmute";
+                    else if (q.matches(".*(mute|silent|band\\s+karo|band).*")) volMode = "mute";
+                    else if (q.matches(".*(full|max|100).*")) volMode = "full";
+                    else if (q.matches(".*(half|aadha|adha).*")) volMode = "half";
+                    else if (q.matches(".*(zero|min|minimum).*")) volMode = "zero";
+                    else if (pctM.find()) volMode = pctM.group(1);
+                    else if (q.matches(".*(up|raise|increase|badha|tez|tej|zyada|jyada|high|higher|louder|बढ़ा|तेज|ज्यादा).*")) volMode = "up";
+                    else if (q.matches(".*(down|lower|decrease|kam|dheere|dhire|low|quieter|घटा|कम|धीरे).*")) volMode = "down";
+
+                    if (volMode != null) {
+                        JSONObject vr = device.adjustVolumeDetailed(volMode, stream);
+                        return vr.put("handled", true).put("action", "volume_" + volMode);
+                    }
+                }
+                if (q.matches(".*(brightness|रोशनी|ब्राइटनेस).*")) {
+                    String bMode = null;
+                    java.util.regex.Matcher pctM = java.util.regex.Pattern.compile("(\\d{1,3})\\s*(?:%|percent)?").matcher(q);
+                    if (q.matches(".*(full|max|100).*")) bMode = "full";
+                    else if (q.matches(".*(half|aadha|50).*")) bMode = "half";
+                    else if (q.matches(".*(low|min|dim|minimum).*")) bMode = "low";
+                    else if (pctM.find()) bMode = pctM.group(1);
+                    else if (q.matches(".*(up|increase|badha|tez|high|brighter|बढ़ा).*")) bMode = "up";
+                    else if (q.matches(".*(down|decrease|kam|dheere|lower|कम).*")) bMode = "down";
+                    if (bMode != null) {
+                        JSONObject br = device.adjustBrightnessDetailed(bMode);
+                        return br.put("handled", true).put("action", "brightness_" + bMode);
+                    }
+                }
+                if (q.matches("^(pause|stop)\\s+(video|song|music|audio|gaana|gana)$|^(video|song|music|gaana|gana)\\s+(pause|stop|roko|band\\s+karo)$")) {
+                    return device.dispatchMediaKey("pause").put("handled", true).put("action", "media_pause");
+                }
+                if (q.matches("^(play|resume)\\s+(video|song|music|audio|gaana|gana)$|^(video|song|music|gaana|gana)\\s+(play|resume|chalao)$")) {
+                    return device.dispatchMediaKey("play").put("handled", true).put("action", "media_play");
+                }
+                if (q.matches(".*(next\\s+(song|video|track)|agla\\s+(gaana|gana|video)|अगला\\s+गाना).*")) {
+                    return device.dispatchMediaKey("next").put("handled", true).put("action", "media_next");
+                }
+                if (q.matches(".*(previous\\s+(song|video|track)|pichla\\s+(gaana|gana|video)|पिछला\\s+गाना).*")) {
+                    return device.dispatchMediaKey("previous").put("handled", true).put("action", "media_prev");
+                }
+                if (q.matches(".*(torch|flashlight|flash\\s+light|टॉर्च|फ्लैशलाइट).*")) {
+                    boolean wantOn = q.matches(".*(on|jalao|chalu|start|जलाओ).*");
+                    boolean wantOff = q.matches(".*(off|band|bujhao|stop|बंद).*");
+                    if ((wantOn && !device.isTorchOn()) || (wantOff && device.isTorchOn()) || (!wantOn && !wantOff)) {
+                        boolean ok = device.toggleTorch();
+                        return out.put("handled", true).put("ok", ok).put("action", "toggle_torch")
+                                .put("spoken", ok ? (device.isTorchOn() ? "Flashlight on kar di." : "Flashlight off kar di.") : "Flashlight unavailable on this device.");
+                    }
+                    return out.put("handled", true).put("ok", true).put("action", "toggle_torch")
+                            .put("spoken", device.isTorchOn() ? "Flashlight pehle se on hai." : "Flashlight pehle se off hai.");
+                }
+            }
+
             // 1. Multi-step compound goals -> hand off to Gemini ScreenAgent loop
             if (q.contains("khol ke") || q.contains("open and ") || q.contains("me ja ke")
                     || q.contains("me jakar") || q.contains("search ") || q.contains("dhoondho")

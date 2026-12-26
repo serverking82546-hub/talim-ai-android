@@ -170,6 +170,13 @@ public class VoiceController {
                     speaking = boolArg;
                     emitPlaybackState();
                     break;
+                case "stop_wake":
+                    wakeModeEnabled = false;
+                    sessionState = SESSION_STANDBY;
+                    cancelPendingWakeRestart();
+                    stopListeningInternal();
+                    emitWakeState();
+                    break;
                 default:
                     break;
             }
@@ -272,6 +279,10 @@ public class VoiceController {
     }
 
     public void setWakeModeEnabled(boolean enabled) {
+        setWakeModeEnabled(enabled, true);
+    }
+
+    public void setWakeModeEnabled(boolean enabled, boolean startActiveImmediately) {
         wakeModeEnabled = enabled;
         prefs.putBoolean(SecurePrefs.K_WAKE_MODE_ENABLED, enabled);
         if (!enabled) {
@@ -281,7 +292,10 @@ public class VoiceController {
             emitWakeState();
             return;
         }
-        sessionState = SESSION_STANDBY;
+        // Release any duplicate mic listener in the other component (Activity <-> FloatingOrbService)
+        broadcastBus("stop_wake", false);
+        wakeBackoffStep = 0;
+        sessionState = startActiveImmediately ? SESSION_ACTIVE : SESSION_STANDBY;
         emitWakeState();
         startWakeLoopTick();
     }
@@ -903,6 +917,12 @@ public class VoiceController {
     }
 
     private void startListeningInternal(ListenCallback callback, boolean userInitiated) {
+        if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            recognizerBusy = false;
+            wakeModeEnabled = false;
+            if (callback != null) callback.onError("Microphone permission allow karo — phir Talk Mode start karo.");
+            return;
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             recognizerBusy = false;
             if (callback != null) callback.onError("Speech recognition available nahi hai.");

@@ -141,11 +141,11 @@ public class DeviceController {
     }
 
     private static final Pattern PREFIX_OPEN = Pattern.compile(
-            "^(?:please\\s+|bhai\\s+|talim\\s+|hey talim\\s+)?(?:open|launch|start|run|kholo|khol|chalo|chalao)\\s+(?:the\\s+)?(.+?)(?:\\s+(?:app|ऐप|प्लीज))?$",
+            "^(?:please\\s+|bhai\\s+|yaar\\s+|arey\\s+|sun\\s+|suno\\s+|ok\\s+talim\\s+|hey\\s+talim\\s+|talim\\s+)?(?:open|launch|start|run|kholo|khol\\s+do|khol|chalo|chalao|ओपन|खोलो)\\s+(?:the\\s+|mera\\s+|my\\s+)?(.+?)(?:\\s+(?:app|ऐप|प्लीज|please|now|jaldi|bhai|yaar|fast))?$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
     private static final Pattern SUFFIX_OPEN = Pattern.compile(
-            "^(?:please\\s+|bhai\\s+|talim\\s+|hey talim\\s+)?(.+?)\\s+(?:kholo|khol do|khol dena|khol|open karo|open kar do|open|chalao|chala do|start karo|launch karo|launch|खोलो|खोल दो|चलाओ|ओपन करो)$",
+            "^(?:please\\s+|bhai\\s+|yaar\\s+|arey\\s+|sun\\s+|suno\\s+|ok\\s+talim\\s+|hey\\s+talim\\s+|talim\\s+)?(.+?)\\s+(?:kholo|khol\\s+do|khol\\s+dena|kholna|khole|khol|open\\s+karo|open\\s+kar\\s+do|open|on\\s+karo|chalao|chala\\s+do|start\\s+karo|launch\\s+karo|launch|खोलो|खोल\\s+दो|चलाओ|ओपन\\s+करो|ओपन)(?:\\s+(?:please|now|jaldi|bhai|yaar|प्लीज))?$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
 
@@ -166,7 +166,7 @@ public class DeviceController {
     }
 
     /**
-     * Parses spoken Hindi/Hinglish/English commands like "YouTube kholo", "WhatsApp open karo",
+     * Parses spoken Hindi/Hinglish/English commands like "YouTube kholo", "open youtube please",
      * "Camera chalao", "यूट्यूब खोलो", or compound "YouTube khol ke lo-fi search karo".
      */
     public static VoiceLaunchIntent extractAppLaunchIntent(String rawText) {
@@ -180,7 +180,7 @@ public class DeviceController {
             int pos = low.indexOf(sp);
             if (pos > 0) {
                 String appPart = cleaned.substring(0, pos)
-                        .replaceFirst("(?i)^(open|launch|please|talim|hey talim)\\s+", "").trim();
+                        .replaceFirst("(?i)^(ok\\s+talim|hey\\s+talim|talim|open|launch|please|bhai|yaar)\\s+", "").trim();
                 String taskPart = cleaned.substring(pos + sp.length()).trim();
                 if (!appPart.isEmpty()) {
                     return new VoiceLaunchIntent(true, normalizeAppAlias(appPart), taskPart);
@@ -190,14 +190,17 @@ public class DeviceController {
 
         Matcher sfx = SUFFIX_OPEN.matcher(cleaned);
         if (sfx.matches()) {
-            String app = sfx.group(1).replaceAll("(?i)\\s+(app|ऐप)$", "").trim();
-            if (!app.isEmpty() && !app.equalsIgnoreCase("ye") && !app.equalsIgnoreCase("mera")) {
+            String app = sfx.group(1).replaceAll("(?i)\\s+(app|ऐप|please|now|jaldi|bhai|yaar|प्लीज)$", "").trim();
+            if (!app.isEmpty() && !app.equalsIgnoreCase("ye") && !app.equalsIgnoreCase("mera")
+                    && !app.equalsIgnoreCase("volume") && !app.equalsIgnoreCase("sound")
+                    && !app.equalsIgnoreCase("torch") && !app.equalsIgnoreCase("flashlight")
+                    && !app.equalsIgnoreCase("brightness") && !app.equalsIgnoreCase("talk mode")) {
                 return new VoiceLaunchIntent(true, normalizeAppAlias(app), "");
             }
         }
         Matcher pfx = PREFIX_OPEN.matcher(cleaned);
         if (pfx.matches()) {
-            String app = pfx.group(1).replaceAll("(?i)\\s+(app|ऐप)$", "").trim();
+            String app = pfx.group(1).replaceAll("(?i)\\s+(app|ऐप|please|now|jaldi|bhai|yaar|प्लीज)$", "").trim();
             if (!app.isEmpty() && !app.equalsIgnoreCase("this") && !app.equalsIgnoreCase("it")) {
                 return new VoiceLaunchIntent(true, normalizeAppAlias(app), "");
             }
@@ -390,21 +393,134 @@ public class DeviceController {
         return openAppDetailed(query).optBoolean("ok", false);
     }
 
+    public JSONObject adjustVolumeDetailed(String mode, int streamType) {
+        JSONObject out = new JSONObject();
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return out.put("ok", false).put("reason", "AudioManager unavailable");
+            int stream = streamType >= 0 ? streamType : AudioManager.STREAM_MUSIC;
+            String sName = stream == AudioManager.STREAM_RING ? "Ring"
+                    : (stream == AudioManager.STREAM_ALARM ? "Alarm"
+                    : (stream == AudioManager.STREAM_NOTIFICATION ? "Notification" : "Media"));
+            int max = Math.max(1, am.getStreamMaxVolume(stream));
+            int cur = am.getStreamVolume(stream);
+            String m = mode == null ? "" : mode.trim().toLowerCase(Locale.ROOT);
+            int target = cur;
+            String spoken;
+
+            if (m.equals("up") || m.equals("raise")) {
+                int step = Math.max(1, Math.round(max * 0.14f)); // ~2 steps on 15-step Android media bar
+                target = Math.min(max, cur + step);
+                am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                int pct = Math.round((target * 100f) / max);
+                spoken = sName + " volume badha kar " + pct + " percent kar diya.";
+            } else if (m.equals("down") || m.equals("lower")) {
+                int step = Math.max(1, Math.round(max * 0.14f));
+                target = Math.max(0, cur - step);
+                am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                int pct = Math.round((target * 100f) / max);
+                spoken = sName + " volume kam kar ke " + pct + " percent kar diya.";
+            } else if (m.equals("full") || m.equals("max")) {
+                target = max;
+                am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                spoken = sName + " volume full kar diya.";
+            } else if (m.equals("half")) {
+                target = Math.round(max * 0.5f);
+                am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                spoken = sName + " volume 50 percent kar diya.";
+            } else if (m.equals("min") || m.equals("zero")) {
+                target = 0;
+                am.setStreamVolume(stream, 0, AudioManager.FLAG_SHOW_UI);
+                spoken = sName + " volume zero kar diya.";
+            } else if (m.equals("mute")) {
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
+                target = 0;
+                spoken = sName + " volume mute kar diya.";
+            } else if (m.equals("unmute")) {
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
+                if (am.getStreamVolume(stream) == 0) {
+                    target = Math.max(1, Math.round(max * 0.4f));
+                    am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                } else {
+                    target = am.getStreamVolume(stream);
+                }
+                spoken = sName + " volume unmute kar diya.";
+            } else {
+                String digits = m.replaceAll("[^0-9]", "");
+                if (digits.isEmpty()) return out.put("ok", false).put("reason", "Unknown volume command: " + mode);
+                int pct = Math.max(0, Math.min(100, Integer.parseInt(digits)));
+                target = Math.max(0, Math.min(max, Math.round(max * (pct / 100f))));
+                am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                spoken = sName + " volume " + pct + " percent kar diya.";
+            }
+            int finalPct = Math.round((target * 100f) / max);
+            return out.put("ok", true).put("stream", sName).put("current", target)
+                    .put("max", max).put("percent", finalPct).put("spoken", spoken);
+        } catch (Throwable t) {
+            try { return out.put("ok", false).put("reason", t.getMessage()).put("spoken", "Volume change nahi ho paya: " + t.getMessage()); }
+            catch (Exception ignored) { return out; }
+        }
+    }
+
     public boolean adjustVolume(String mode) {
-        AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-        if (am == null) return false;
-        switch (mode == null ? "" : mode.toLowerCase(Locale.ROOT)) {
-            case "up": am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI); return true;
-            case "down": am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI); return true;
-            case "mute": am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI); return true;
-            case "unmute": am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI); return true;
-            default:
-                try {
-                    int pct = Integer.parseInt(mode.replaceAll("[^0-9]", ""));
-                    int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.max(0, Math.min(max, Math.round(max * (pct / 100f)))), AudioManager.FLAG_SHOW_UI);
-                    return true;
-                } catch (Exception ignored) { return false; }
+        return adjustVolumeDetailed(mode, AudioManager.STREAM_MUSIC).optBoolean("ok", false);
+    }
+
+    public JSONObject adjustBrightnessDetailed(String mode) {
+        JSONObject out = new JSONObject();
+        try {
+            if (!Settings.System.canWrite(context)) {
+                Intent i = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + context.getPackageName()));
+                startActivitySafe(i);
+                return out.put("ok", false).put("needsPermission", true)
+                        .put("reason", "Modify System Settings permission required for brightness.")
+                        .put("spoken", "Brightness change karne ke liye Modify System Settings allow karo.");
+            }
+            int cur = Settings.System.getInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
+            String m = mode == null ? "" : mode.trim().toLowerCase(Locale.ROOT);
+            int target = cur;
+            if (m.equals("up")) target = Math.min(255, cur + 52);
+            else if (m.equals("down")) target = Math.max(15, cur - 52);
+            else if (m.equals("full") || m.equals("max")) target = 255;
+            else if (m.equals("low") || m.equals("min")) target = 25;
+            else if (m.equals("half")) target = 128;
+            else {
+                String digits = m.replaceAll("[^0-9]", "");
+                if (!digits.isEmpty()) target = Math.max(10, Math.min(255, Math.round(Integer.parseInt(digits) * 2.55f)));
+            }
+            Settings.System.putInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+            Settings.System.putInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, target);
+            int pct = Math.round((target * 100f) / 255f);
+            return out.put("ok", true).put("percent", pct).put("spoken", "Brightness " + pct + " percent kar di.");
+        } catch (Throwable t) {
+            try { return out.put("ok", false).put("reason", t.getMessage()).put("spoken", "Brightness change fail: " + t.getMessage()); }
+            catch (Exception ignored) { return out; }
+        }
+    }
+
+    public JSONObject dispatchMediaKey(String command) {
+        JSONObject out = new JSONObject();
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return out.put("ok", false).put("reason", "AudioManager unavailable");
+            int keyCode;
+            String spoken;
+            switch (command == null ? "" : command.toLowerCase(Locale.ROOT)) {
+                case "next": keyCode = android.view.KeyEvent.KEYCODE_MEDIA_NEXT; spoken = "Next track chalaya."; break;
+                case "previous":
+                case "prev": keyCode = android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS; spoken = "Previous track chalaya."; break;
+                case "pause": keyCode = android.view.KeyEvent.KEYCODE_MEDIA_PAUSE; spoken = "Media pause kar diya."; break;
+                case "play": keyCode = android.view.KeyEvent.KEYCODE_MEDIA_PLAY; spoken = "Media play kar diya."; break;
+                case "stop": keyCode = android.view.KeyEvent.KEYCODE_MEDIA_STOP; spoken = "Media stop kar diya."; break;
+                default: keyCode = android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; spoken = "Play pause toggle kar diya."; break;
+            }
+            long now = android.os.SystemClock.uptimeMillis();
+            am.dispatchMediaKeyEvent(new android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, keyCode, 0));
+            am.dispatchMediaKeyEvent(new android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, keyCode, 0));
+            return out.put("ok", true).put("command", command).put("spoken", spoken);
+        } catch (Throwable t) {
+            try { return out.put("ok", false).put("reason", t.getMessage()).put("spoken", "Media control fail: " + t.getMessage()); }
+            catch (Exception ignored) { return out; }
         }
     }
 

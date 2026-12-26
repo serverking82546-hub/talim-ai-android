@@ -1211,7 +1211,7 @@
         <div class="premium-card-text">
           <h2>Talim AI Pro</h2>
           <p>Full voice screen control, local-first &amp; Drive backup &amp; 7 glass themes unlocked.</p>
-          <button class="glass-btn" onclick="goScreen('screen-voice')">Talk Now</button>
+          <button class="glass-btn" id="home-talk-btn" onclick="toggleTalkMode()">🎙️ Talk Mode</button>
         </div>
         <svg class="premium-bot-mini" viewBox="0 0 200 200" fill="none">
           <rect x="52" y="34" width="96" height="68" rx="34" fill="#F1F5F9"/>
@@ -1233,7 +1233,7 @@
         <div class="glass bento-tall">
           <div class="bento-icon">🎙️</div>
           <p>Find new possibilities by simply speaking.</p>
-          <button class="glass-btn" style="width:100%;" onclick="goScreen('screen-voice'); toggleVoiceListening();">Start Recording</button>
+          <button class="glass-btn" id="home-bento-talk-btn" style="width:100%;" onclick="toggleTalkMode()">Start Talk Mode</button>
         </div>
 
         <div class="glass bento-small" onclick="goScreen('screen-permissions')">
@@ -1316,14 +1316,21 @@
 
         <div class="cmd-chips" style="margin-bottom:8px;">
           <button class="cmd-chip" id="voice-gender-btn" onclick="toggleVoiceGender()">🎙️ Voice: Male</button>
-          <button class="cmd-chip" id="wake-mode-btn" onclick="toggleAlwaysOnMic()">♾️ Talim Mic: OFF</button>
+          <button class="cmd-chip" id="wake-mode-btn" onclick="toggleTalkMode()">♾️ Talk Mode: OFF</button>
           <button class="cmd-chip" id="voice-mute-btn" onclick="toggleVoiceMute()">🔊 Unmuted</button>
           <button class="cmd-chip" id="voice-pause-btn" onclick="toggleVoicePause()">⏸️ Pause</button>
           <button class="cmd-chip" onclick="stopSpeaking()">⏹️ Stop</button>
-          <button class="cmd-chip" onclick="runDeviceAction('open_youtube')">YouTube</button>
+          <button class="cmd-chip" onclick="processCommand('open youtube')">▶ YouTube</button>
           <button class="cmd-chip" onclick="runDeviceAction('open_whatsapp')">WhatsApp</button>
+          <button class="cmd-chip" onclick="processCommand('volume badhao')">🔊 Vol +</button>
+          <button class="cmd-chip" onclick="processCommand('volume kam')">🔉 Vol −</button>
+          <button class="cmd-chip" onclick="processCommand('scroll down')">⬇ Scroll</button>
+          <button class="cmd-chip" onclick="processCommand('back jao')">↩ Back</button>
           <button class="cmd-chip" onclick="askCameraVisionUI()">📷 See</button>
           <button class="cmd-chip" onclick="runDeviceAction('toggle_torch')">Torch</button>
+        </div>
+        <div style="font-size:10.5px; color:var(--text-secondary); text-align:center; padding:0 12px 6px; opacity:0.85;">
+          Talk Mode ON karo → green ring Orb screen par rahega. Phir kisi bhi app par bolo: "open youtube", "volume 50%", "scroll down", "back jao".
         </div>
       </div>
 
@@ -2606,11 +2613,23 @@
       updateVoicePrefButtons();
     }
 
+    function syncTalkModeButtons(active) {
+      if (typeof active === "boolean") alwaysOnMic = active;
+      const wBtn = document.getElementById("wake-mode-btn");
+      const hBtn = document.getElementById("home-talk-btn");
+      const bBtn = document.getElementById("home-bento-talk-btn");
+      const wb = document.getElementById("wake-session-badge");
+      if (wBtn) wBtn.textContent = alwaysOnMic ? "🟢 Talk Mode: ON" : "♾️ Talk Mode: OFF";
+      if (hBtn) hBtn.textContent = alwaysOnMic ? "🟢 Talk Mode ON" : "🎙️ Talk Mode";
+      if (bBtn) bBtn.textContent = alwaysOnMic ? "🟢 Stop Talk Mode" : "Start Talk Mode";
+      if (wb && alwaysOnMic && wb.textContent === "STANDBY") wb.textContent = "🟢 ACTIVE_SESSION";
+      if (wb && !alwaysOnMic) wb.textContent = "STANDBY";
+    }
+
     function updateVoicePrefButtons() {
       const gBtn = document.getElementById("voice-gender-btn");
-      const wBtn = document.getElementById("wake-mode-btn");
       if (gBtn) gBtn.textContent = voiceGender === "male" ? "🎙️ Voice: Male" : "🎙️ Voice: Female";
-      if (wBtn) wBtn.textContent = alwaysOnMic ? "♾️ Talim Mic: ON" : "♾️ Talim Mic: OFF";
+      syncTalkModeButtons();
     }
 
     function toggleVoiceGender() {
@@ -2624,14 +2643,34 @@
       speakText(voiceGender === "male" ? "Main Talim AI hoon, Indian male voice active hai." : "Main Talim AI hoon, Indian female voice active hai.");
     }
 
-    function toggleAlwaysOnMic() {
-      alwaysOnMic = !alwaysOnMic;
-      saveVoicePrefs();
-      if (isNativeBridgeLive() && window.AndroidBridge.setWakeModeEnabled) {
-        window.AndroidBridge.setWakeModeEnabled(alwaysOnMic);
-        showToast(alwaysOnMic ? "Wake Mode ON — bolo 'Talim' (band: 'ab tum ja sakte ho')" : "Wake Mode OFF");
+    function toggleTalkMode() {
+      if (isNativeBridgeLive() && window.AndroidBridge.startTalkModeOrb) {
+        const currentlyOn = window.AndroidBridge.isTalkModeOrbActive ? !!window.AndroidBridge.isTalkModeOrbActive() : alwaysOnMic;
+        if (currentlyOn) {
+          try { window.AndroidBridge.stopTalkModeOrb(); } catch (e) {}
+          alwaysOnMic = false;
+          saveVoicePrefs();
+          syncTalkModeButtons(false);
+          showToast("Talk Mode OFF");
+          return;
+        }
+        try {
+          const res = JSON.parse(window.AndroidBridge.startTalkModeOrb() || "{}");
+          alwaysOnMic = !!res.ok;
+          saveVoicePrefs();
+          syncTalkModeButtons(alwaysOnMic);
+          showToast(res.message || res.error || (res.ok ? "Talk Mode ON!" : "Talk Mode start failed"));
+          const st = document.getElementById("voice-status");
+          if (st) st.textContent = res.ok ? (res.overlay ? "🟢 Overlay Talk Mode ON — bolo 'open youtube', 'volume badhao'..." : "🟢 In-app Talk Mode ON (Overlay allow karo for all apps)") : (res.error || "Permission needed");
+          setTimeout(() => window.refreshNativeStatus && window.refreshNativeStatus(), 400);
+        } catch (e) {
+          showToast("Talk Mode error: " + e.message);
+        }
         return;
       }
+      alwaysOnMic = !alwaysOnMic;
+      saveVoicePrefs();
+      syncTalkModeButtons(alwaysOnMic);
       if (alwaysOnMic) {
         showToast("Talim continuous mic ON");
         startGeminiMic(true);
@@ -2640,6 +2679,8 @@
         stopGeminiMic();
       }
     }
+
+    function toggleAlwaysOnMic() { return toggleTalkMode(); }
 
     function pickBestVoice() {
       if (!window.speechSynthesis) return null;
@@ -2832,6 +2873,9 @@
       if (st.ttsState || st.pack) {
         updateVoicePackUI(st);
       }
+      if (isNativeBridgeLive() && window.AndroidBridge.isTalkModeOrbActive) {
+        try { syncTalkModeButtons(!!window.AndroidBridge.isTalkModeOrbActive()); } catch (e) {}
+      }
     };
 
     function toggleVoiceMute() {
@@ -2911,6 +2955,10 @@
         callAndroidBridge("onWebViewBackgrounded", "true");
       } else if (!document.hidden && alwaysOnMic && !isSpeakingNow) {
         callAndroidBridge("onWebViewBackgrounded", "false");
+        if (isNativeBridgeLive() && window.AndroidBridge.isTalkModeOrbActive) {
+          try { syncTalkModeButtons(!!window.AndroidBridge.isTalkModeOrbActive()); } catch (e) {}
+          return;
+        }
         restartMicTimer = setTimeout(() => startGeminiMic(true), 400);
       }
     });
@@ -3468,6 +3516,9 @@
           orbBadge.textContent = s.orb_running ? "ON" : "OFF";
           orbBtn.textContent = s.orb_running ? "Stop Floating Orb" : "Start Floating Orb";
         }
+        if (window.AndroidBridge.isTalkModeOrbActive) {
+          syncTalkModeButtons(!!window.AndroidBridge.isTalkModeOrbActive());
+        }
         saveLocalState();
         renderPermissions();
       } catch (e) {}
@@ -3822,6 +3873,7 @@
       if (!ev) return;
       const badge = document.getElementById("wake-session-badge");
       if (ev.type === "state") {
+        syncTalkModeButtons(!!ev.wakeEnabled || (isNativeBridgeLive() && window.AndroidBridge.isTalkModeOrbActive && !!window.AndroidBridge.isTalkModeOrbActive()));
         if (badge) {
           badge.textContent = ev.sessionState === "ACTIVE_SESSION" ? "🟢 ACTIVE_SESSION" : (ev.wakeEnabled ? "STANDBY (Listening 'Talim')" : "STANDBY");
         }
@@ -3952,8 +4004,10 @@
         if (defs.webGroundingMode) { webGroundingMode = defs.webGroundingMode; updateWebGroundingChip(); }
         const obKey = document.getElementById("onboard-gemini-key");
         if (obKey && TALIM_CONFIG.GEMINI_API_KEY) obKey.value = TALIM_CONFIG.GEMINI_API_KEY;
+        const orbTalkOn = (typeof defs.talkModeActive === "boolean") ? defs.talkModeActive : !!defs.wakeModeEnabled;
+        syncTalkModeButtons(orbTalkOn);
         const wb = document.getElementById("wake-session-badge");
-        if (wb) wb.textContent = defs.wakeSessionState === "ACTIVE_SESSION" ? "🟢 ACTIVE_SESSION" : (defs.wakeModeEnabled ? "STANDBY (Listening 'Talim')" : "STANDBY");
+        if (wb) wb.textContent = defs.wakeSessionState === "ACTIVE_SESSION" ? "🟢 ACTIVE_SESSION" : (orbTalkOn ? "🟢 TALK MODE (Overlay)" : "STANDBY");
 
         if (defs.userName && (!state.profile.name || state.profile.name === "Taleem")) {
           state.profile.name = defs.userName;

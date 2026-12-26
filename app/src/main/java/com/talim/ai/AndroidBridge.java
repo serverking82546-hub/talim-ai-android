@@ -71,7 +71,7 @@ public class AndroidBridge {
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.5.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.6.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
@@ -364,6 +364,7 @@ public class AndroidBridge {
                     .put("wakeModeEnabled", voice.isWakeModeEnabled())
                     .put("wakeSessionState", voice.getSessionState())
                     .put("orbRunning", FloatingOrbService.isRunning())
+                    .put("talkModeActive", FloatingOrbService.isTalkModeActive())
                     .put("driveStatus", drive.getStatusJson())
                     .toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
@@ -419,6 +420,45 @@ public class AndroidBridge {
             else activity.startService(i);
             return true;
         } catch (Throwable t) { return false; }
+    }
+
+    @JavascriptInterface public String startTalkModeOrb() {
+        try {
+            if (!device.hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                activity.requestRuntimePermissions();
+                return new JSONObject().put("ok", false).put("needsMic", true)
+                        .put("error", "Microphone permission allow karo — phir Talk Mode start karo.").toString();
+            }
+            if (!device.isOverlayGranted()) {
+                // Fallback to in-app Talk Mode immediately while prompting user to enable Overlay for cross-app control!
+                voice.setWakeModeEnabled(true, true);
+                device.openOverlaySettings();
+                return new JSONObject().put("ok", true).put("inAppOnly", true).put("needsOverlay", true)
+                        .put("message", "In-app Talk Mode ON! Overlay allow karo taaki YouTube/dusre apps par bhi chale.").toString();
+            }
+            // Stop duplicate in-app mic before foreground Orb takes over
+            voice.setWakeModeEnabled(false, false);
+            Intent i = new Intent(activity, FloatingOrbService.class)
+                    .setAction(FloatingOrbService.ACTION_START_TALK_MODE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) activity.startForegroundService(i);
+            else activity.startService(i);
+            return new JSONObject().put("ok", true).put("overlay", true)
+                    .put("message", "Talk Mode ON! Ab screen par rehkar bolo: 'open youtube', 'volume badhao', 'scroll down', 'tap Search'.").toString();
+        } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public void stopTalkModeOrb() {
+        voice.setWakeModeEnabled(false, false);
+        if (FloatingOrbService.isRunning()) {
+            try {
+                activity.startService(new Intent(activity, FloatingOrbService.class)
+                        .setAction(FloatingOrbService.ACTION_STOP_TALK_MODE));
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    @JavascriptInterface public boolean isTalkModeOrbActive() {
+        return FloatingOrbService.isTalkModeActive() || voice.isWakeModeEnabled();
     }
     @JavascriptInterface public void stopFloatingOrb() { try { activity.stopService(new Intent(activity, FloatingOrbService.class)); } catch (Throwable ignored) {} }
     @JavascriptInterface public void setBackgroundMicEnabled(String en) { setWakeModeEnabled("true".equalsIgnoreCase(en)); }
