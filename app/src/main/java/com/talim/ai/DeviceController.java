@@ -2,6 +2,7 @@ package com.talim.ai;
 
 import android.Manifest;
 import android.app.AlarmManager;
+import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
@@ -10,11 +11,14 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
+import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.AlarmClock;
 import android.provider.ContactsContract;
@@ -24,8 +28,10 @@ import android.speech.tts.TextToSpeech;
 import android.text.TextUtils;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -36,14 +42,35 @@ import java.util.regex.Pattern;
 /**
  * Hardware & OS controller featuring:
  * - Instant Hindi / Devanagari / Hinglish / English voice app-launch parser (zero manual taps).
- * - Fuzzy installed-package matching via PackageManager + FLAG_ACTIVITY_NEW_TASK.
- * - Safe deep-link fallback and clear spoken + UI errors when an app is not installed.
+ * - Fuzzy installed-package matching via PackageManager + FLAG_ACTIVITY_NEW_TASK + disambiguation.
+ * - Camera2 TorchCallback state tracking + cached rear cameraId + CameraAccessException diagnostics.
+ * - AudioManager.adjustStreamVolume() with stream selection & DND policy safety checks.
  * - Live AccessibilityService / NotificationListener status checking (never static guesses).
  */
 public class DeviceController {
     private static final String TAG = "TalimDeviceCtrl";
     private final Context context;
-    private boolean torchOn = false;
+    private volatile boolean torchOn = false;
+    private volatile String cachedTorchCameraId = null;
+    private volatile boolean torchCallbackRegistered = false;
+
+    private static volatile String lastDeviceActionStatus = "Idle";
+    private static volatile String lastDeviceError = "";
+    private static volatile long lastDeviceActionMs = 0L;
+
+    public static void recordDeviceAction(boolean ok, String action, String detail) {
+        String lbl = (action == null || action.trim().isEmpty()) ? "device_action" : action.trim();
+        String msg = detail == null ? "" : detail.trim();
+        lastDeviceActionMs = System.currentTimeMillis();
+        if (ok) {
+            lastDeviceActionStatus = "OK: " + lbl + (msg.isEmpty() ? "" : " — " + msg);
+            lastDeviceError = "";
+        } else {
+            lastDeviceActionStatus = "Failed: " + lbl;
+            lastDeviceError = msg.isEmpty() ? (lbl + " failed") : msg;
+            Log.w(TAG, "Device action failed [" + lbl + "]: " + lastDeviceError);
+        }
+    }
 
     private static final Map<String, String> HINDI_SYNONYMS = new HashMap<>();
     private static final Map<String, String[]> APP_ALIASES = new HashMap<>();
@@ -74,6 +101,7 @@ public class DeviceController {
         HINDI_SYNONYMS.put("गैलरी", "gallery");
         HINDI_SYNONYMS.put("फोटो", "gallery");
         HINDI_SYNONYMS.put("photos", "gallery");
+        HINDI_SYNONYMS.put("google photos", "gallery");
         HINDI_SYNONYMS.put("कैलकुलेटर", "calculator");
         HINDI_SYNONYMS.put("घड़ी", "clock");
         HINDI_SYNONYMS.put("अलार्म", "clock");
@@ -94,6 +122,8 @@ public class DeviceController {
         HINDI_SYNONYMS.put("wi-fi", "wifi");
         HINDI_SYNONYMS.put("ब्लूटूथ", "bluetooth");
         HINDI_SYNONYMS.put("फाइल", "files");
+        HINDI_SYNONYMS.put("my files", "files");
+        HINDI_SYNONYMS.put("file manager", "files");
         HINDI_SYNONYMS.put("फेसबुक", "facebook");
         HINDI_SYNONYMS.put("fb", "facebook");
         HINDI_SYNONYMS.put("पेटीएम", "paytm");
@@ -101,8 +131,11 @@ public class DeviceController {
         HINDI_SYNONYMS.put("phone pe", "phonepe");
         HINDI_SYNONYMS.put("जीपे", "gpay");
         HINDI_SYNONYMS.put("google pay", "gpay");
+        HINDI_SYNONYMS.put("jio cinema", "jiocinema");
+        HINDI_SYNONYMS.put("jio saavn", "jiosaavn");
 
         APP_ALIASES.put("youtube", new String[]{"com.google.android.youtube"});
+        APP_ALIASES.put("youtube studio", new String[]{"com.google.android.apps.youtube.creator"});
         APP_ALIASES.put("whatsapp", new String[]{"com.whatsapp", "com.whatsapp.w4b"});
         APP_ALIASES.put("instagram", new String[]{"com.instagram.android"});
         APP_ALIASES.put("chrome", new String[]{"com.android.chrome"});
@@ -110,18 +143,23 @@ public class DeviceController {
         APP_ALIASES.put("maps", new String[]{"com.google.android.apps.maps"});
         APP_ALIASES.put("gmail", new String[]{"com.google.android.gm"});
         APP_ALIASES.put("spotify", new String[]{"com.spotify.music"});
+        APP_ALIASES.put("jiosaavn", new String[]{"com.jio.media.jiobeats"});
+        APP_ALIASES.put("jiocinema", new String[]{"com.jio.media.ondemand"});
         APP_ALIASES.put("facebook", new String[]{"com.facebook.katana"});
         APP_ALIASES.put("play store", new String[]{"com.android.vending"});
         APP_ALIASES.put("settings", new String[]{"com.android.settings"});
-        APP_ALIASES.put("calculator", new String[]{"com.google.android.calculator", "com.android.calculator2"});
-        APP_ALIASES.put("clock", new String[]{"com.google.android.deskclock", "com.android.deskclock"});
-        APP_ALIASES.put("gallery", new String[]{"com.google.android.apps.photos", "com.sec.android.gallery3d", "com.miui.gallery", "com.coloros.gallery3d", "com.android.gallery3d"});
-        APP_ALIASES.put("files", new String[]{"com.google.android.apps.nbu.files", "com.android.documentsui"});
+        APP_ALIASES.put("calculator", new String[]{"com.google.android.calculator", "com.coloros.calculator", "com.android.calculator2"});
+        APP_ALIASES.put("clock", new String[]{"com.google.android.deskclock", "com.coloros.alarmclock", "com.android.deskclock"});
+        APP_ALIASES.put("gallery", new String[]{"com.google.android.apps.photos", "com.coloros.gallery3d", "com.sec.android.gallery3d", "com.miui.gallery", "com.android.gallery3d"});
+        APP_ALIASES.put("files", new String[]{"com.coloros.filemanager", "com.google.android.apps.nbu.files", "com.android.documentsui"});
+        APP_ALIASES.put("notes", new String[]{"com.coloros.note", "com.google.android.keep", "com.oneplus.note"});
+        APP_ALIASES.put("recorder", new String[]{"com.coloros.soundrecorder", "com.google.android.apps.recorder"});
         APP_ALIASES.put("paytm", new String[]{"net.one97.paytm"});
         APP_ALIASES.put("phonepe", new String[]{"com.phonepe.app"});
         APP_ALIASES.put("gpay", new String[]{"com.google.android.apps.nbu.paisa.user"});
         APP_ALIASES.put("amazon", new String[]{"in.amazon.mShop.android.shopping", "com.amazon.mShop.android.shopping"});
         APP_ALIASES.put("flipkart", new String[]{"com.flipkart.android"});
+        APP_ALIASES.put("meesho", new String[]{"com.meesho.supply"});
         APP_ALIASES.put("swiggy", new String[]{"in.swiggy.android"});
         APP_ALIASES.put("zomato", new String[]{"com.application.zomato"});
         APP_ALIASES.put("netflix", new String[]{"com.netflix.mediaclient"});
@@ -151,6 +189,56 @@ public class DeviceController {
 
     public DeviceController(Context context) {
         this.context = context.getApplicationContext();
+        initTorchCallbackSafe();
+    }
+
+    private void initTorchCallbackSafe() {
+        if (torchCallbackRegistered) return;
+        try {
+            CameraManager cm = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
+            if (cm == null) return;
+            cachedTorchCameraId = resolveTorchCameraId(cm);
+            cm.registerTorchCallback(new CameraManager.TorchCallback() {
+                @Override
+                public void onTorchModeChanged(String cameraId, boolean enabled) {
+                    if (cachedTorchCameraId == null || cachedTorchCameraId.equals(cameraId)) {
+                        torchOn = enabled;
+                    }
+                }
+                @Override
+                public void onTorchModeUnavailable(String cameraId) {
+                    if (cachedTorchCameraId != null && cachedTorchCameraId.equals(cameraId)) {
+                        torchOn = false;
+                    }
+                }
+            }, new Handler(Looper.getMainLooper()));
+            torchCallbackRegistered = true;
+        } catch (Throwable t) {
+            Log.w(TAG, "TorchCallback registration skipped: " + t.getMessage());
+        }
+    }
+
+    private String resolveTorchCameraId(CameraManager cm) {
+        if (cachedTorchCameraId != null) return cachedTorchCameraId;
+        String fallbackFlashId = null;
+        try {
+            for (String id : cm.getCameraIdList()) {
+                CameraCharacteristics chars = cm.getCameraCharacteristics(id);
+                Boolean hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
+                if (Boolean.TRUE.equals(hasFlash)) {
+                    if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
+                        cachedTorchCameraId = id;
+                        return id;
+                    }
+                    if (fallbackFlashId == null) fallbackFlashId = id;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "resolveTorchCameraId error: " + t.getMessage());
+        }
+        cachedTorchCameraId = fallbackFlashId;
+        return fallbackFlashId;
     }
 
     public static class VoiceLaunchIntent {
@@ -253,24 +341,70 @@ public class DeviceController {
         }
     }
 
-    public boolean toggleTorch() {
+    public JSONObject setTorchDetailed(String mode) {
+        JSONObject out = new JSONObject();
         try {
-            CameraManager cm = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
-            if (cm == null) return false;
-            for (String id : cm.getCameraIdList()) {
-                CameraCharacteristics chars = cm.getCameraCharacteristics(id);
-                Boolean hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
-                Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
-                if (Boolean.TRUE.equals(hasFlash) && facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
-                    torchOn = !torchOn;
-                    cm.setTorchMode(id, torchOn);
-                    return true;
-                }
+            if (!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) {
+                String msg = "This device has no camera flash / torch hardware.";
+                recordDeviceAction(false, "torch", msg);
+                return out.put("ok", false).put("torchOn", false).put("reason", msg).put("spoken", msg);
             }
+            CameraManager cm = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
+            if (cm == null) {
+                String msg = "CameraManager unavailable.";
+                recordDeviceAction(false, "torch", msg);
+                return out.put("ok", false).put("torchOn", torchOn).put("reason", msg).put("spoken", msg);
+            }
+            initTorchCallbackSafe();
+            String camId = resolveTorchCameraId(cm);
+            if (camId == null) {
+                String msg = "No flash-capable camera found.";
+                recordDeviceAction(false, "torch", msg);
+                return out.put("ok", false).put("torchOn", false).put("reason", msg).put("spoken", msg);
+            }
+            String m = mode == null ? "toggle" : mode.trim().toLowerCase(Locale.ROOT);
+            boolean target = "on".equals(m) ? true : ("off".equals(m) ? false : !torchOn);
+            cm.setTorchMode(camId, target);
+            torchOn = target;
+            String spoken = target ? "Flashlight on kar di." : "Flashlight off kar di.";
+            recordDeviceAction(true, target ? "torch_on" : "torch_off", "Camera " + camId);
+            return out.put("ok", true).put("torchOn", target).put("cameraId", camId)
+                    .put("method", "CameraManager.setTorchMode").put("spoken", spoken);
+        } catch (CameraAccessException cae) {
+            String msg;
+            switch (cae.getReason()) {
+                case CameraAccessException.CAMERA_IN_USE:
+                case CameraAccessException.MAX_CAMERAS_IN_USE:
+                    msg = "Flashlight busy — camera is currently in use by another app.";
+                    break;
+                case CameraAccessException.CAMERA_DISABLED:
+                    msg = "Camera disabled by device policy.";
+                    break;
+                case CameraAccessException.CAMERA_DISCONNECTED:
+                    msg = "Camera disconnected or unavailable.";
+                    break;
+                default:
+                    msg = "Camera torch access error (code " + cae.getReason() + "): " + cae.getMessage();
+                    break;
+            }
+            recordDeviceAction(false, "torch", msg);
+            try { return out.put("ok", false).put("torchOn", torchOn).put("reason", msg).put("spoken", msg); }
+            catch (Exception ignored) { return out; }
+        } catch (SecurityException se) {
+            String msg = "Camera permission/policy blocked flashlight: " + se.getMessage();
+            recordDeviceAction(false, "torch", msg);
+            try { return out.put("ok", false).put("torchOn", torchOn).put("reason", msg).put("needsCameraPermission", true).put("spoken", "Flashlight ke liye Camera permission allow karo."); }
+            catch (Exception ignored) { return out; }
         } catch (Throwable t) {
-            Log.w(TAG, "Torch toggle failed: " + t.getMessage());
+            String msg = "Torch toggle failed: " + t.getMessage();
+            recordDeviceAction(false, "torch", msg);
+            try { return out.put("ok", false).put("torchOn", torchOn).put("reason", msg).put("spoken", msg); }
+            catch (Exception ignored) { return out; }
         }
-        return false;
+    }
+
+    public boolean toggleTorch() {
+        return setTorchDetailed("toggle").optBoolean("ok", false);
     }
 
     public boolean isTorchOn() { return torchOn; }
@@ -282,6 +416,7 @@ public class DeviceController {
             String q = normalizeAppAlias(raw);
             res.put("query", raw);
             if (q.isEmpty()) {
+                recordDeviceAction(false, "open_app", "App name or package is empty.");
                 return res.put("ok", false).put("error", "App name or package is empty.");
             }
             PackageManager pm = context.getPackageManager();
@@ -297,6 +432,7 @@ public class DeviceController {
             else if (q.equals("tts_settings")) { sysIntent = new Intent("com.android.settings.TTS_SETTINGS"); sysLabel = "TTS Settings"; }
             if (sysIntent != null) {
                 boolean started = startActivitySafe(sysIntent);
+                recordDeviceAction(started, "open_app", started ? sysLabel : ("System handler unavailable for " + raw));
                 res.put("ok", started).put("appLabel", sysLabel).put("method", "system_intent");
                 if (!started) res.put("error", "System handler unavailable for '" + raw + "'");
                 return res;
@@ -308,6 +444,7 @@ public class DeviceController {
                 if (direct != null) {
                     direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
                     boolean ok = startActivitySafe(direct);
+                    recordDeviceAction(ok, "open_app", raw);
                     return res.put("ok", ok).put("packageName", raw).put("appLabel", raw)
                             .put("method", "package_launch").put("error", ok ? "" : "Launch failed for " + raw);
                 }
@@ -321,32 +458,44 @@ public class DeviceController {
                     if (i != null) {
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
                         boolean ok = startActivitySafe(i);
+                        recordDeviceAction(ok, "open_app", q + " (" + pkg + ")");
                         return res.put("ok", ok).put("packageName", pkg).put("appLabel", q)
                                 .put("method", "alias_package").put("error", ok ? "" : "Installed package " + pkg + " failed to launch.");
                     }
                 }
             }
 
-            // 4. Fuzzy installed launcher apps scan (exact -> prefix -> contains -> Levenshtein)
+            // 4. Fuzzy installed launcher apps scan (exact -> prefix -> contains -> Levenshtein) with disambiguation candidates
             Intent mainIntent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
             List<ResolveInfo> apps = pm.queryIntentActivities(mainIntent, 0);
             ResolveInfo best = null;
             int bestScore = Integer.MAX_VALUE;
+            List<String> tiedLabels = new ArrayList<>();
             String qCompact = q.replaceAll("[^a-z0-9\\u0900-\\u097f]", "");
             for (ResolveInfo ri : apps) {
-                String label = ri.loadLabel(pm).toString().toLowerCase(Locale.ROOT);
+                String origLabel = ri.loadLabel(pm).toString();
+                String label = origLabel.toLowerCase(Locale.ROOT);
                 String labelCompact = label.replaceAll("[^a-z0-9\\u0900-\\u097f]", "");
                 String pkg = ri.activityInfo.packageName.toLowerCase(Locale.ROOT);
-                if (label.equals(q) || labelCompact.equals(qCompact)) { best = ri; bestScore = 0; break; }
+                if (label.equals(q) || labelCompact.equals(qCompact)) {
+                    best = ri; bestScore = 0; tiedLabels.clear(); tiedLabels.add(origLabel); break;
+                }
                 int score = Integer.MAX_VALUE;
                 if (label.startsWith(q)) score = 1;
-                else if (label.contains(q) || pkg.contains(qCompact)) score = 2;
+                else if (label.contains(q) || (!qCompact.isEmpty() && pkg.contains(qCompact))) score = 2;
                 else if (qCompact.length() >= 3 && labelCompact.length() >= 3) {
                     int dist = levenshtein(qCompact, labelCompact);
                     int maxAllowed = Math.max(1, Math.min(2, qCompact.length() / 3));
                     if (dist <= maxAllowed) score = 3 + dist;
                 }
-                if (score < bestScore) { bestScore = score; best = ri; }
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = ri;
+                    tiedLabels.clear();
+                    tiedLabels.add(origLabel);
+                } else if (score == bestScore && score < Integer.MAX_VALUE && tiedLabels.size() < 4 && !tiedLabels.contains(origLabel)) {
+                    tiedLabels.add(origLabel);
+                }
             }
             if (best != null) {
                 String pkg = best.activityInfo.packageName;
@@ -355,23 +504,34 @@ public class DeviceController {
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
                     boolean ok = startActivitySafe(launch);
+                    JSONArray cands = new JSONArray();
+                    for (String c : tiedLabels) cands.put(c);
+                    recordDeviceAction(ok, "open_app", lbl + " (" + pkg + ")");
                     return res.put("ok", ok).put("packageName", pkg).put("appLabel", lbl)
+                            .put("candidates", cands)
                             .put("method", "installed_fuzzy_match").put("error", ok ? "" : "Matched " + pkg + " but launch failed.");
                 }
             }
 
-            // 5. Safe deep-link fallback only if app isn't installed
+            // 5. Safe web deep-link fallback when app isn't installed
             String deepLink = DEEP_LINKS.get(q);
             if (deepLink != null) {
                 boolean ok = openUrlInBrowser(deepLink);
+                recordDeviceAction(ok, "open_app_deeplink", deepLink);
                 return res.put("ok", ok).put("method", "deep_link_fallback").put("appLabel", q)
                         .put("url", deepLink).put("error", ok ? "" : "No browser/handler found for '" + raw + "'");
             }
 
-            return res.put("ok", false).put("method", "none")
-                    .put("error", "App '" + raw + "' is not installed on this phone and has no deep-link handler.");
+            String storeUrl = (aliases != null && aliases.length > 0) ? ("market://details?id=" + aliases[0]) : "";
+            String errMsg = "App '" + raw + "' is not installed on this phone.";
+            recordDeviceAction(false, "open_app", errMsg);
+            res.put("ok", false).put("method", "none").put("error", errMsg);
+            if (!storeUrl.isEmpty()) res.put("storeUrl", storeUrl);
+            return res;
         } catch (Throwable t) {
-            try { return res.put("ok", false).put("error", "App launch exception: " + t.getMessage()); }
+            String msg = "App launch exception: " + t.getMessage();
+            recordDeviceAction(false, "open_app", msg);
+            try { return res.put("ok", false).put("error", msg); }
             catch (Exception ignored) { return res; }
         }
     }
@@ -397,7 +557,15 @@ public class DeviceController {
         JSONObject out = new JSONObject();
         try {
             AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-            if (am == null) return out.put("ok", false).put("reason", "AudioManager unavailable");
+            if (am == null) {
+                recordDeviceAction(false, "volume", "AudioManager unavailable");
+                return out.put("ok", false).put("reason", "AudioManager unavailable");
+            }
+            if (am.isVolumeFixed()) {
+                String msg = "Device output uses fixed volume (cannot be adjusted in software).";
+                recordDeviceAction(false, "volume", msg);
+                return out.put("ok", false).put("reason", msg).put("spoken", msg);
+            }
             int stream = streamType >= 0 ? streamType : AudioManager.STREAM_MUSIC;
             String sName = stream == AudioManager.STREAM_RING ? "Ring"
                     : (stream == AudioManager.STREAM_ALARM ? "Alarm"
@@ -408,16 +576,29 @@ public class DeviceController {
             int target = cur;
             String spoken;
 
+            // Check Do Not Disturb policy access safely before muting Ring/Notification streams on Android 7+
+            boolean isRingOrNotif = (stream == AudioManager.STREAM_RING || stream == AudioManager.STREAM_NOTIFICATION);
+            if (isRingOrNotif && (m.equals("mute") || m.equals("zero") || m.equals("min"))) {
+                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null && !nm.isNotificationPolicyAccessGranted()) {
+                    String msg = "Do Not Disturb access needed to mute " + sName + " volume.";
+                    recordDeviceAction(false, "volume_mute", msg);
+                    return out.put("ok", false).put("needsDndPolicy", true).put("reason", msg)
+                            .put("spoken", sName + " mute karne ke liye Do Not Disturb access allow karo.");
+                }
+            }
+
             if (m.equals("up") || m.equals("raise")) {
-                int step = Math.max(1, Math.round(max * 0.14f)); // ~2 steps on 15-step Android media bar
-                target = Math.min(max, cur + step);
-                am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                // Nudge one extra step on fine-grained 15-step bars for noticeable voice feedback
+                if (max >= 12) am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0);
+                target = am.getStreamVolume(stream);
                 int pct = Math.round((target * 100f) / max);
                 spoken = sName + " volume badha kar " + pct + " percent kar diya.";
             } else if (m.equals("down") || m.equals("lower")) {
-                int step = Math.max(1, Math.round(max * 0.14f));
-                target = Math.max(0, cur - step);
-                am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                if (max >= 12) am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0);
+                target = am.getStreamVolume(stream);
                 int pct = Math.round((target * 100f) / max);
                 spoken = sName + " volume kam kar ke " + pct + " percent kar diya.";
             } else if (m.equals("full") || m.equals("max")) {
@@ -434,7 +615,7 @@ public class DeviceController {
                 spoken = sName + " volume zero kar diya.";
             } else if (m.equals("mute")) {
                 am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
-                target = 0;
+                target = am.getStreamVolume(stream);
                 spoken = sName + " volume mute kar diya.";
             } else if (m.equals("unmute")) {
                 am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
@@ -447,17 +628,28 @@ public class DeviceController {
                 spoken = sName + " volume unmute kar diya.";
             } else {
                 String digits = m.replaceAll("[^0-9]", "");
-                if (digits.isEmpty()) return out.put("ok", false).put("reason", "Unknown volume command: " + mode);
+                if (digits.isEmpty()) {
+                    recordDeviceAction(false, "volume", "Unknown volume command: " + mode);
+                    return out.put("ok", false).put("reason", "Unknown volume command: " + mode);
+                }
                 int pct = Math.max(0, Math.min(100, Integer.parseInt(digits)));
                 target = Math.max(0, Math.min(max, Math.round(max * (pct / 100f))));
                 am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
                 spoken = sName + " volume " + pct + " percent kar diya.";
             }
             int finalPct = Math.round((target * 100f) / max);
+            recordDeviceAction(true, "volume_" + m, sName + " -> " + finalPct + "%");
             return out.put("ok", true).put("stream", sName).put("current", target)
                     .put("max", max).put("percent", finalPct).put("spoken", spoken);
+        } catch (SecurityException se) {
+            String msg = "Permission/DND policy blocked volume change: " + se.getMessage();
+            recordDeviceAction(false, "volume", msg);
+            try { return out.put("ok", false).put("needsDndPolicy", true).put("reason", msg).put("spoken", "Do Not Disturb access chahiye ring/notification mute karne ke liye."); }
+            catch (Exception ignored) { return out; }
         } catch (Throwable t) {
-            try { return out.put("ok", false).put("reason", t.getMessage()).put("spoken", "Volume change nahi ho paya: " + t.getMessage()); }
+            String msg = "Volume change failed: " + t.getMessage();
+            recordDeviceAction(false, "volume", msg);
+            try { return out.put("ok", false).put("reason", msg).put("spoken", "Volume change nahi ho paya: " + t.getMessage()); }
             catch (Exception ignored) { return out; }
         }
     }
@@ -636,7 +828,7 @@ public class DeviceController {
         return enabled.contains(flat) || enabled.contains(context.getPackageName() + "/.TalimAccessibilityService");
     }
 
-    public boolean isAccessibilityLiveConnected() { return TalimAccessibilityService.isRunning(); }
+    public boolean isAccessibilityLiveConnected() { return TalimAccessibilityService.isServiceConnected(); }
     public boolean isAccessibilityEnabled() { return isAccessibilityLiveConnected(); }
 
     public boolean isNotificationListenerEnabledInSettings() {
@@ -655,6 +847,13 @@ public class DeviceController {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasPermission(Manifest.permission.POST_NOTIFICATIONS);
     }
 
+    public boolean isDndPolicyGranted() {
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            return nm != null && nm.isNotificationPolicyAccessGranted();
+        } catch (Throwable ignored) { return false; }
+    }
+
     public boolean isExactAlarmGranted() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
@@ -670,12 +869,29 @@ public class DeviceController {
             boolean accLive = isAccessibilityLiveConnected();
             boolean nlSettings = isNotificationListenerEnabledInSettings();
             boolean nlLive = isNotificationListenerLiveConnected();
+
+            long accMs = TalimAccessibilityService.getLastActionMs();
+            long devMs = lastDeviceActionMs;
+            String lastStatus = (accMs >= devMs && accMs > 0)
+                    ? TalimAccessibilityService.getLastActionStatus()
+                    : (devMs > 0 ? lastDeviceActionStatus : TalimAccessibilityService.getLastActionStatus());
+            String lastErr = (accMs >= devMs && accMs > 0)
+                    ? TalimAccessibilityService.getLastError()
+                    : (devMs > 0 ? lastDeviceError : TalimAccessibilityService.getLastError());
+
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            int mediaVol = am != null ? am.getStreamVolume(AudioManager.STREAM_MUSIC) : -1;
+            int mediaMax = am != null ? am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) : -1;
+
             j.put("overlay", isOverlayGranted());
             j.put("accessibility", accLive);
+            j.put("service_connected", accLive);
             j.put("accessibility_enabled", accSettings);
             j.put("accessibility_connected", accLive);
             j.put("microphone", hasPermission(Manifest.permission.RECORD_AUDIO));
+            j.put("camera", hasPermission(Manifest.permission.CAMERA));
             j.put("notifications", isNotificationsGranted());
+            j.put("dnd_policy_granted", isDndPolicyGranted());
             j.put("notif_listener", nlLive);
             j.put("notif_listener_enabled", nlSettings);
             j.put("notif_listener_connected", nlLive);
@@ -686,6 +902,13 @@ public class DeviceController {
             j.put("orb_running", FloatingOrbService.isRunning());
             j.put("voice_control_enabled", FloatingOrbService.isTalkModeActive());
             j.put("foreground_package", TalimAccessibilityService.getCurrentForegroundPackage());
+            j.put("last_action_status", lastStatus);
+            j.put("last_error", lastErr);
+            j.put("last_action_ms", Math.max(accMs, devMs));
+            j.put("torch_on", torchOn);
+            j.put("torch_available", context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH));
+            j.put("media_volume", mediaVol);
+            j.put("media_max_volume", mediaMax);
             j.put("screenshot_capable", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
 
             JSONObject caps = TalimAccessibilityService.getCapabilitiesReport(this);
@@ -707,6 +930,9 @@ public class DeviceController {
     public void openAccessibilitySettings() { startActivitySafe(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
     public void openNotificationSettings() { startActivitySafe(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName())); }
     public void openNotificationListenerSettings() { startActivitySafe(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
+    public void openDndPolicySettings() {
+        if (!startActivitySafe(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))) openNotificationSettings();
+    }
     public void openBatterySettings() {
         Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + context.getPackageName()));
         if (!startActivitySafe(i)) startActivitySafe(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));

@@ -110,15 +110,11 @@ public class ScreenAgentController {
                     return device.dispatchMediaKey("previous").put("handled", true).put("action", "media_prev");
                 }
                 if (q.matches(".*(torch|flashlight|flash\\s+light|टॉर्च|फ्लैशलाइट).*")) {
-                    boolean wantOn = q.matches(".*(on|jalao|chalu|start|जलाओ).*");
-                    boolean wantOff = q.matches(".*(off|band|bujhao|stop|बंद).*");
-                    if ((wantOn && !device.isTorchOn()) || (wantOff && device.isTorchOn()) || (!wantOn && !wantOff)) {
-                        boolean ok = device.toggleTorch();
-                        return out.put("handled", true).put("ok", ok).put("action", "toggle_torch")
-                                .put("spoken", ok ? (device.isTorchOn() ? "Flashlight on kar di." : "Flashlight off kar di.") : "Flashlight unavailable on this device.");
-                    }
-                    return out.put("handled", true).put("ok", true).put("action", "toggle_torch")
-                            .put("spoken", device.isTorchOn() ? "Flashlight pehle se on hai." : "Flashlight pehle se off hai.");
+                    String tMode = "toggle";
+                    if (q.matches(".*(on|jalao|chalu|start|जलाओ).*")) tMode = "on";
+                    else if (q.matches(".*(off|band|bujhao|stop|बंद).*")) tMode = "off";
+                    JSONObject tr = device.setTorchDetailed(tMode);
+                    return tr.put("handled", true).put("action", "torch_" + tMode);
                 }
             }
 

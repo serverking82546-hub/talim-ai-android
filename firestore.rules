@@ -2,49 +2,39 @@ rules_version = '2';
 
 // Assumed Data Model:
 // - Collection /users/{userId} (ID: Firebase Auth UID)
-//   fields: uid (string, required, immutable, == userId == request.auth.uid, <= 128),
+//   fields: uid (string, required, immutable, == userId == request.auth.uid, 1..128),
 //           displayName (string, required, 1..100),
 //           nickname (string, optional, <= 60),
-//           email (string, optional, valid email <= 320, immutable if set, must match verified token email),
-//           photoURL (string, optional, empty or https/http URL <= 2048),
+//           email (string, optional, valid email <= 320; validated against verified token email on create/backfill, immutable once set),
+//           photoURL (string, optional, empty or strict HTTPS URL <= 2048 with no whitespace),
 //           role (string, required, immutable, fixed 'user'),
 //           onboardingComplete (bool, optional),
 //           termsAccepted (bool, optional),
 //           voiceGender (string, optional, 'male' or 'female'),
 //           wakeModeEnabled (bool, optional),
-//           createdAt (timestamp or ISO string <= 64, required, immutable),
-//           updatedAt (timestamp or ISO string <= 64, required)
-//   Note: Gemini API keys are strictly device-local and are NEVER stored in Firestore.
+//           createdAt (Firestore timestamp <= request.time OR ISO-8601 UTC/offset string, required, immutable),
+//           updatedAt (Firestore timestamp <= request.time OR ISO-8601 UTC/offset string, required)
+//   Note: Gemini API keys and OAuth secrets are strictly device-local and NEVER stored in Firestore.
 //
-// - Subcollection /users/{userId}/backups/{backupId} (ID: 'latest' or alphanumeric backup ID <= 64)
-//   fields: uid (string, required, immutable, == userId == request.auth.uid, <= 128),
+// - Subcollection /users/{userId}/backups/latest (fixed single snapshot doc ID 'latest')
+//   fields: uid (string, required, immutable, == userId == request.auth.uid, 1..128),
 //           version (string, required, 1..32),
-//           compressedPayload (string, required, <= 800000),
+//           compressedPayload (string, required, 1..400000 chars — safe under 1 MiB UTF-8 limit),
 //           summary (string, optional, <= 500),
 //           itemCount (int, required, 0..100000),
-//           updatedAt (timestamp or ISO string <= 64, required)
+//           updatedAt (Firestore timestamp <= request.time OR ISO-8601 string, required)
 //
-// - Subcollection /users/{userId}/history/{entryId} (ID: entry ID <= 128)
-//   fields: uid (string, required, immutable, == userId == request.auth.uid, <= 128),
+// - Subcollection /users/{userId}/history/{entryId} (ID: alphanumeric entry ID 1..128, append-only)
+//   fields: uid (string, required, immutable, == userId == request.auth.uid, 1..128),
 //           role (string, required, 'user'|'assistant'|'voice'|'system'),
 //           text (string, required, 1..10000),
-//           source (string, optional, <= 32),
-//           createdAt (timestamp or ISO string <= 64, required, immutable)
+//           source (string, optional, 'android'|'orb'|'web'|'voice'|'chat'),
+//           createdAt (Firestore timestamp <= request.time OR ISO-8601 string, required, immutable)
 //
 // Access Matrix:
-// - /users/{userId}
-//   get, delete: owner only (request.auth.uid == userId)
-//   list: denied (private PII; no cross-user enumeration)
-//   create: owner only, uid == userId, role == 'user', email matches verified auth token email if present, valid schema & sizes
-//   update: owner only, valid schema & sizes, immutable uid/role/createdAt/email
-// - /users/{userId}/backups/{backupId}
-//   get, list, delete: owner only
-//   create: owner only, backupId <= 64, uid == userId, valid schema & sizes
-//   update: owner only, valid schema & sizes, immutable uid
-// - /users/{userId}/history/{entryId}
-//   get, list, delete: owner only
-//   create: owner only, entryId <= 128, uid == userId, valid schema & sizes
-//   update: owner only, valid schema & sizes, immutable uid/createdAt
+// - /users/{userId}: get/delete owner only; list denied (private PII); create owner only with role=='user'; update owner only with immutable uid/role/createdAt and immutable-once-set email
+// - /users/{userId}/backups/{backupId}: backupId == 'latest' only; get/list/create/update/delete owner only with strict schema & 400k payload cap
+// - /users/{userId}/history/{entryId}: get/list/create/delete owner only; append-only (update denied)
 // - All other paths: denied by default.
 
 service cloud.firestore {
@@ -79,20 +69,27 @@ service cloud.firestore {
     function isValidPhotoUrl(url) {
       return url is string
         && url.size() <= 2048
-        && (url == '' || url.matches("^https://.*") || url.matches("^http://.*"));
+        && (url == '' || url.matches("^https://[a-zA-Z0-9.-]+(:[0-9]+)?(/[^\\s]*)?$"));
     }
 
     function isValidTimeValue(val) {
-      return val is timestamp || (val is string && val.size() >= 10 && val.size() <= 64);
+      return (val is timestamp && val <= request.time)
+        || (val is string && val.size() >= 20 && val.size() <= 40
+            && val.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"));
     }
 
     function isValidTokenEmail(email) {
       return isValidEmail(email)
-        && request.auth.token.email_verified == true
-        && email == request.auth.token.email;
+        && request.auth.token.get('email_verified', false) == true
+        && email == request.auth.token.get('email', '');
     }
 
-    function isValidUserProfile(data, userId) {
+    function isEmailUnchangedOrValidBackfill(data) {
+      return (!('email' in resource.data) && (!('email' in data) || isValidTokenEmail(data.email)))
+        || ('email' in resource.data && 'email' in data && data.email == resource.data.email);
+    }
+
+    function isValidUserProfileCore(data, userId) {
       return hasRequiredFields(data, ['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
         && hasOnlyAllowedFields(data, [
           'uid', 'displayName', 'nickname', 'email', 'photoURL',
@@ -102,7 +99,6 @@ service cloud.firestore {
         && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid == userId
         && data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100
         && (!('nickname' in data) || (data.nickname is string && data.nickname.size() <= 60))
-        && (!('email' in data) || isValidTokenEmail(data.email))
         && (!('photoURL' in data) || isValidPhotoUrl(data.photoURL))
         && data.role is string && data.role == 'user'
         && (!('onboardingComplete' in data) || data.onboardingComplete is bool)
@@ -118,7 +114,7 @@ service cloud.firestore {
         && hasOnlyAllowedFields(data, ['uid', 'version', 'compressedPayload', 'summary', 'itemCount', 'updatedAt'])
         && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid == userId
         && data.version is string && data.version.size() > 0 && data.version.size() <= 32
-        && data.compressedPayload is string && data.compressedPayload.size() <= 800000
+        && data.compressedPayload is string && data.compressedPayload.size() > 0 && data.compressedPayload.size() <= 400000
         && (!('summary' in data) || (data.summary is string && data.summary.size() <= 500))
         && data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 100000
         && isValidTimeValue(data.updatedAt);
@@ -130,7 +126,7 @@ service cloud.firestore {
         && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid == userId
         && data.role is string && data.role.matches("^(user|assistant|voice|system)$")
         && data.text is string && data.text.size() > 0 && data.text.size() <= 10000
-        && (!('source' in data) || (data.source is string && data.source.size() <= 32))
+        && (!('source' in data) || (data.source is string && data.source.matches("^(android|orb|web|voice|chat)$")))
         && isValidTimeValue(data.createdAt);
     }
 
@@ -139,18 +135,20 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isOwner(userId)
         && userId.size() > 0 && userId.size() <= 128
-        && isValidUserProfile(request.resource.data, userId);
+        && isValidUserProfileCore(request.resource.data, userId)
+        && (!('email' in request.resource.data) || isValidTokenEmail(request.resource.data.email));
       allow update: if isOwner(userId)
-        && isValidUserProfile(request.resource.data, userId)
-        && areImmutableFieldsUnchanged(['uid', 'role', 'createdAt', 'email']);
+        && isValidUserProfileCore(request.resource.data, userId)
+        && isEmailUnchangedOrValidBackfill(request.resource.data)
+        && areImmutableFieldsUnchanged(['uid', 'role', 'createdAt']);
 
       match /backups/{backupId} {
         allow get, list, delete: if isOwner(userId);
         allow create: if isOwner(userId)
-          && backupId.size() > 0 && backupId.size() <= 64
-          && backupId.matches("^[a-zA-Z0-9_-]+$")
+          && backupId == 'latest'
           && isValidBackup(request.resource.data, userId);
         allow update: if isOwner(userId)
+          && backupId == 'latest'
           && isValidBackup(request.resource.data, userId)
           && areImmutableFieldsUnchanged(['uid']);
       }
@@ -161,9 +159,7 @@ service cloud.firestore {
           && entryId.size() > 0 && entryId.size() <= 128
           && entryId.matches("^[a-zA-Z0-9_-]+$")
           && isValidHistoryEntry(request.resource.data, userId);
-        allow update: if isOwner(userId)
-          && isValidHistoryEntry(request.resource.data, userId)
-          && areImmutableFieldsUnchanged(['uid', 'createdAt']);
+        allow update: if false;
       }
     }
 

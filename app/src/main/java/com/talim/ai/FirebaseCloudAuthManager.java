@@ -39,7 +39,7 @@ import java.util.TimeZone;
 public class FirebaseCloudAuthManager {
     private static final String TAG = "TalimFirebaseAuth";
     private static final int TIMEOUT_MS = 12_000;
-    private static final int MAX_PAYLOAD_CHARS = 700_000;
+    private static final int MAX_PAYLOAD_CHARS = 400_000;
 
     private final Context context;
     private final SecurePrefs prefs;

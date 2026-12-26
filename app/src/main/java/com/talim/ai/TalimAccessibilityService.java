@@ -73,12 +73,33 @@ public class TalimAccessibilityService extends AccessibilityService {
     private static volatile String lastPackage = "";
     private static volatile String lastClass = "";
     private static volatile long lastUpdateMs = 0L;
+    private static volatile String lastActionStatus = "Idle";
+    private static volatile String lastError = "";
+    private static volatile long lastActionMs = 0L;
 
     private HandlerThread gestureThread;
     private Handler gestureHandler;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
     private volatile List<ScreenElement> lastSnapshot = Collections.emptyList();
+
+    public static void recordActionStatus(boolean ok, String action, String detail) {
+        String label = (action == null || action.trim().isEmpty()) ? "action" : action.trim();
+        String msg = (detail == null) ? "" : detail.trim();
+        lastActionMs = System.currentTimeMillis();
+        if (ok) {
+            lastActionStatus = "OK: " + label + (msg.isEmpty() ? "" : " — " + msg);
+            lastError = "";
+        } else {
+            lastActionStatus = "Failed: " + label;
+            lastError = msg.isEmpty() ? (label + " failed") : msg;
+            Log.w(TAG, "Action failed [" + label + "]: " + lastError);
+        }
+    }
+
+    public static String getLastActionStatus() { return lastActionStatus; }
+    public static String getLastError() { return lastError; }
+    public static long getLastActionMs() { return lastActionMs; }
 
     public static class ScreenElement {
         public final int index;
@@ -241,12 +262,16 @@ public class TalimAccessibilityService extends AccessibilityService {
         return s;
     }
 
-    public static boolean isRunning() {
+    public static boolean isServiceConnected() {
         return getInstance() != null;
     }
 
+    public static boolean isRunning() {
+        return isServiceConnected();
+    }
+
     public static String getCurrentForegroundPackage() {
-        if (getInstance() == null) return "Unavailable (accessibility disconnected)";
+        if (!isServiceConnected()) return "Unavailable (accessibility disconnected)";
         return lastPackage.isEmpty() ? "Unknown" : lastPackage;
     }
 
@@ -255,6 +280,10 @@ public class TalimAccessibilityService extends AccessibilityService {
         super.onServiceConnected();
         lastPackage = "";
         lastClass = "";
+        lastUpdateMs = 0L;
+        lastActionStatus = "Connected (ready)";
+        lastError = "";
+        lastSnapshot = Collections.emptyList();
         gestureThread = new HandlerThread("TalimGestureThread");
         gestureThread.start();
         gestureHandler = new Handler(gestureThread.getLooper());
@@ -264,7 +293,14 @@ public class TalimAccessibilityService extends AccessibilityService {
 
     @Override
     public boolean onUnbind(Intent intent) {
-        if (instance == this) instance = null;
+        if (instance == this) {
+            instance = null;
+            lastPackage = "";
+            lastClass = "";
+            lastUpdateMs = 0L;
+            lastSnapshot = Collections.emptyList();
+            recordActionStatus(false, "accessibility", "Service unbound by Android — toggle OFF/ON in Accessibility Settings.");
+        }
         Log.w(TAG, "TalimAccessibilityService unbound");
         return super.onUnbind(intent);
     }
@@ -274,19 +310,31 @@ public class TalimAccessibilityService extends AccessibilityService {
         if (event == null) return;
         CharSequence pkg = event.getPackageName();
         CharSequence cls = event.getClassName();
-        if (pkg != null && pkg.length() > 0
-                && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            lastPackage = pkg.toString();
-            if (cls != null) lastClass = cls.toString();
-            lastUpdateMs = System.currentTimeMillis();
+        int type = event.getEventType();
+        if (pkg != null && pkg.length() > 0) {
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    || (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && lastPackage.isEmpty())) {
+                lastPackage = pkg.toString();
+                if (cls != null && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) lastClass = cls.toString();
+                lastUpdateMs = System.currentTimeMillis();
+            }
         }
     }
 
-    @Override public void onInterrupt() { Log.w(TAG, "TalimAccessibilityService interrupted"); }
+    @Override public void onInterrupt() {
+        recordActionStatus(false, "accessibility", "AccessibilityService interrupted by OS");
+        Log.w(TAG, "TalimAccessibilityService interrupted");
+    }
 
     @Override
     public void onDestroy() {
-        if (instance == this) instance = null;
+        if (instance == this) {
+            instance = null;
+            lastPackage = "";
+            lastClass = "";
+            lastUpdateMs = 0L;
+            lastSnapshot = Collections.emptyList();
+        }
         if (gestureThread != null) {
             try { gestureThread.quitSafely(); } catch (Throwable ignored) {}
             gestureThread = null;
@@ -305,10 +353,11 @@ public class TalimAccessibilityService extends AccessibilityService {
     }
 
     /**
-     * Returns all candidate interactive application root nodes, prioritizing non-Talim app
-     * windows so actions fired from Floating Orb hit the real target app underneath!
+     * Returns all candidate interactive application root nodes, prioritizing active non-Talim app
+     * windows so actions fired from Floating Orb hit the real target app underneath on Realme UI / ColorOS!
      */
     private List<AccessibilityNodeInfo> getTargetApplicationRoots(boolean includeOwnApp) {
+        List<AccessibilityNodeInfo> activeForeignRoots = new ArrayList<>();
         List<AccessibilityNodeInfo> foreignRoots = new ArrayList<>();
         List<AccessibilityNodeInfo> ownRoots = new ArrayList<>();
         String myPkg = getPackageName();
@@ -326,6 +375,7 @@ public class TalimAccessibilityService extends AccessibilityService {
                     if (r == null) continue;
                     String pkg = r.getPackageName() != null ? r.getPackageName().toString() : "";
                     if (myPkg.equals(pkg)) ownRoots.add(r);
+                    else if (win.isActive() || win.isFocused()) activeForeignRoots.add(r);
                     else foreignRoots.add(r);
                 }
             }
@@ -333,6 +383,10 @@ public class TalimAccessibilityService extends AccessibilityService {
             Log.w(TAG, "getWindows error: " + t.getMessage());
         }
 
+        if (!activeForeignRoots.isEmpty()) {
+            activeForeignRoots.addAll(foreignRoots);
+            return activeForeignRoots;
+        }
         if (!foreignRoots.isEmpty()) return foreignRoots;
         if (includeOwnApp && !ownRoots.isEmpty()) return ownRoots;
 
@@ -905,51 +959,76 @@ public class TalimAccessibilityService extends AccessibilityService {
 
     private boolean dispatchSingleStroke(float x1, float y1, float x2, float y2, long durationMs) {
         DisplayMetrics dm = getRealDisplayMetrics();
-        float cx1 = Math.max(2f, Math.min(dm.widthPixels - 3f, x1));
-        float cy1 = Math.max(2f, Math.min(dm.heightPixels - 3f, y1));
-        float cx2 = Math.max(2f, Math.min(dm.widthPixels - 3f, x2));
-        float cy2 = Math.max(2f, Math.min(dm.heightPixels - 3f, y2));
+        // Keep strokes away from OEM side-edge back gesture zones (ColorOS / Realme UI) and system bars.
+        float safeX = Math.max(24f, Math.min(80f, dm.widthPixels * 0.06f));
+        float safeTop = Math.max(24f, dm.heightPixels * 0.05f);
+        float safeBot = Math.max(48f, dm.heightPixels * 0.06f);
+        float cx1 = Math.max(safeX, Math.min(dm.widthPixels - safeX, x1));
+        float cy1 = Math.max(safeTop, Math.min(dm.heightPixels - safeBot, y1));
+        float cx2 = Math.max(safeX, Math.min(dm.widthPixels - safeX, x2));
+        float cy2 = Math.max(safeTop, Math.min(dm.heightPixels - safeBot, y2));
 
+        long safeDur = (cx1 == cx2 && cy1 == cy2) ? Math.max(100L, durationMs) : Math.max(160L, durationMs);
         Path path = new Path();
         path.moveTo(cx1, cy1);
         path.lineTo(cx2, cy2);
 
         GestureDescription gesture = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, durationMs))
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, safeDur))
                 .build();
 
-        // Avoid deadlocking if accidentally called on main looper
+        Handler cbHandler = gestureHandler != null ? gestureHandler : mainHandler;
+        // Avoid deadlocking if called on main looper, while still logging completion/cancellation!
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            return dispatchGesture(gesture, null, gestureHandler);
+            boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+                @Override public void onCompleted(GestureDescription gd) {
+                    recordActionStatus(true, "dispatchGesture", "Stroke completed (" + (int) cx1 + "," + (int) cy1 + ")");
+                }
+                @Override public void onCancelled(GestureDescription gd) {
+                    recordActionStatus(false, "dispatchGesture", "Gesture cancelled by Android/OEM skin");
+                }
+            }, cbHandler);
+            if (!dispatched) recordActionStatus(false, "dispatchGesture", "OS rejected gesture dispatch (check Accessibility & overlay)");
+            return dispatched;
         }
 
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicBoolean ok = new AtomicBoolean(false);
-        Handler cbHandler = gestureHandler != null ? gestureHandler : mainHandler;
         boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription gd) { ok.set(true); latch.countDown(); }
-            @Override public void onCancelled(GestureDescription gd) { ok.set(false); latch.countDown(); }
+            @Override public void onCompleted(GestureDescription gd) {
+                ok.set(true);
+                recordActionStatus(true, "dispatchGesture", "Stroke completed");
+                latch.countDown();
+            }
+            @Override public void onCancelled(GestureDescription gd) {
+                ok.set(false);
+                recordActionStatus(false, "dispatchGesture", "Gesture cancelled by Android/OEM skin");
+                latch.countDown();
+            }
         }, cbHandler);
-        if (!dispatched) return false;
-        try { latch.await(durationMs + 1600L, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+        if (!dispatched) {
+            recordActionStatus(false, "dispatchGesture", "OS rejected gesture dispatch (check Accessibility & restricted settings)");
+            return false;
+        }
+        try { latch.await(safeDur + 1800L, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
         return ok.get();
     }
 
     public boolean scrollDown() {
         DisplayMetrics dm = getRealDisplayMetrics();
-        return swipe(dm.widthPixels * 0.5f, dm.heightPixels * 0.76f, dm.widthPixels * 0.5f, dm.heightPixels * 0.24f, 320);
+        return swipe(dm.widthPixels * 0.5f, dm.heightPixels * 0.74f, dm.widthPixels * 0.5f, dm.heightPixels * 0.25f, 380);
     }
     public boolean scrollUp() {
         DisplayMetrics dm = getRealDisplayMetrics();
-        return swipe(dm.widthPixels * 0.5f, dm.heightPixels * 0.28f, dm.widthPixels * 0.5f, dm.heightPixels * 0.78f, 320);
+        return swipe(dm.widthPixels * 0.5f, dm.heightPixels * 0.27f, dm.widthPixels * 0.5f, dm.heightPixels * 0.76f, 380);
     }
     public boolean scrollLeft() {
         DisplayMetrics dm = getRealDisplayMetrics();
-        return swipe(dm.widthPixels * 0.82f, dm.heightPixels * 0.5f, dm.widthPixels * 0.18f, dm.heightPixels * 0.5f, 300);
+        return swipe(dm.widthPixels * 0.80f, dm.heightPixels * 0.5f, dm.widthPixels * 0.20f, dm.heightPixels * 0.5f, 340);
     }
     public boolean scrollRight() {
         DisplayMetrics dm = getRealDisplayMetrics();
-        return swipe(dm.widthPixels * 0.18f, dm.heightPixels * 0.5f, dm.widthPixels * 0.82f, dm.heightPixels * 0.5f, 300);
+        return swipe(dm.widthPixels * 0.20f, dm.heightPixels * 0.5f, dm.widthPixels * 0.80f, dm.heightPixels * 0.5f, 340);
     }
 
     public boolean pressEnterOnFocused() {
@@ -974,7 +1053,10 @@ public class TalimAccessibilityService extends AccessibilityService {
     }
 
     public ActionResult performGlobalDetailed(String name) {
-        if (name == null) return new ActionResult(false, "performGlobalAction", "Empty action name", false);
+        if (name == null) {
+            recordActionStatus(false, "global", "Empty action name");
+            return new ActionResult(false, "performGlobalAction", "Empty action name", false);
+        }
         String key = name.trim().toLowerCase(Locale.ROOT);
         int code;
         switch (key) {
@@ -991,6 +1073,7 @@ public class TalimAccessibilityService extends AccessibilityService {
             case "power_dialog": code = GLOBAL_ACTION_POWER_DIALOG; break;
             case "screenshot":
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                    recordActionStatus(false, key, "Global screenshot requires Android 9+");
                     return new ActionResult(false, "performGlobalAction", "Global screenshot requires Android 9+", false);
                 }
                 code = GLOBAL_ACTION_TAKE_SCREENSHOT;
@@ -998,16 +1081,25 @@ public class TalimAccessibilityService extends AccessibilityService {
             case "lock":
             case "lock_screen":
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                    recordActionStatus(false, key, "Lock screen requires Android 9+");
                     return new ActionResult(false, "performGlobalAction", "Lock screen requires Android 9+", false);
                 }
                 code = GLOBAL_ACTION_LOCK_SCREEN;
                 break;
             default:
+                recordActionStatus(false, key, "Unknown global action: " + name);
                 return new ActionResult(false, "performGlobalAction", "Unknown global action: " + name, false);
         }
-        boolean ok = performGlobalAction(code);
-        return new ActionResult(ok, "performGlobalAction",
-                ok ? "Executed global action: " + key : "Android rejected global action: " + key, false);
+        try {
+            boolean ok = performGlobalAction(code);
+            String msg = ok ? "Executed global action: " + key : "Android rejected global action: " + key;
+            recordActionStatus(ok, key, msg);
+            return new ActionResult(ok, "performGlobalAction", msg, false);
+        } catch (Throwable t) {
+            String msg = "performGlobalAction exception: " + t.getMessage();
+            recordActionStatus(false, key, msg);
+            return new ActionResult(false, "performGlobalAction", msg, false);
+        }
     }
 
     public boolean performGlobal(String name) {

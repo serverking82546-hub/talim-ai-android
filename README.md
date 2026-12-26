@@ -1,4 +1,4 @@
-# Talim AI — Android Assistant OS (v1.7.0)
+# Talim AI — Android Assistant OS (v1.7.1)
 
 An ultra-fast, zero-dependency Android AI assistant APK built with a Java native bridge + WebView glassmorphism UI:
 

@@ -83,7 +83,7 @@
         "compressedPayload": {
           "type": "string",
           "description": "JSON or gzip+base64 encoded backup payload (no API keys stored).",
-          "maxLength": 800000
+          "maxLength": 400000
         },
         "summary": {
           "type": "string",

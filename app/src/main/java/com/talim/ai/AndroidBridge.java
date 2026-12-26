@@ -73,9 +73,27 @@ public class AndroidBridge {
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.7.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.7.1").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
+
+    @JavascriptInterface public String setTorchDetailedJson(String mode) {
+        try { return device.setTorchDetailed(mode).toString(); }
+        catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String adjustVolumeDetailedJson(String mode, String streamName) {
+        try {
+            int stream = android.media.AudioManager.STREAM_MUSIC;
+            String s = streamName == null ? "" : streamName.trim().toLowerCase();
+            if (s.equals("ring")) stream = android.media.AudioManager.STREAM_RING;
+            else if (s.equals("alarm")) stream = android.media.AudioManager.STREAM_ALARM;
+            else if (s.equals("notification") || s.equals("notif")) stream = android.media.AudioManager.STREAM_NOTIFICATION;
+            return device.adjustVolumeDetailed(mode, stream).toString();
+        } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public void openDndPolicySettings() { device.openDndPolicySettings(); }
 
     @JavascriptInterface public void setCurrentUiScreen(String screenId) {
         activity.setCurrentUiScreen(screenId);
@@ -98,7 +116,7 @@ public class AndroidBridge {
 
     @JavascriptInterface public void syncFirebaseBackupAsync(String payloadJson, int itemCount) {
         new Thread(() -> {
-            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.7.0");
+            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.7.1");
             emitJs("onNativeFirebaseSyncResult", res.toString());
             emitJs("onNativeFirebaseAuthStatus", cloudAuth.getStatusJson().toString());
         }, "TalimFbSync").start();
