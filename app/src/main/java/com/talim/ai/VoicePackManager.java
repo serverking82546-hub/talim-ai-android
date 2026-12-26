@@ -172,6 +172,14 @@ public class VoicePackManager {
             }
 
             JSONObject manifest = new JSONObject(readFileText(mf));
+            int mfVer = manifest.optInt("version", 1);
+            String mfGender = manifest.optString("gender", "");
+            String expectedGender = genderForPack(id);
+            if (mfVer < 3 || (!mfGender.isEmpty() && !expectedGender.equalsIgnoreCase(mfGender))) {
+                return out.put("status", "Corrupt").put("ready", false)
+                        .put("detail", "Outdated voice mapping (pre-v1.7.2) — tap Repair/Build to fix gender voice.")
+                        .put("fileCount", 0).put("totalBytes", 0);
+            }
             JSONArray files = manifest.optJSONArray("files");
             String source = manifest.optString("source", "unknown");
             if (files == null || files.length() == 0) {
@@ -285,7 +293,7 @@ public class VoicePackManager {
                 if (cancel.get()) throw new InterruptedException("Cancelled by user");
 
                 JSONObject m = new JSONObject()
-                        .put("version", 2).put("packId", id).put("gender", gender)
+                        .put("version", 3).put("packId", id).put("gender", gender)
                         .put("source", "device_tts_cache")
                         .put("updatedAt", String.valueOf(System.currentTimeMillis()))
                         .put("files", manifestFiles);
@@ -396,7 +404,7 @@ public class VoicePackManager {
                     if (files.length() == 0) throw new IllegalStateException("Zip contains no audio files");
                     File mf = new File(stageDir, MANIFEST_FILE);
                     if (!mf.exists()) {
-                        writeFileText(mf, new JSONObject().put("version", 2).put("packId", id)
+                        writeFileText(mf, new JSONObject().put("version", 3).put("packId", id).put("gender", genderForPack(id))
                                 .put("source", "https_download").put("archiveSha256", actualHex)
                                 .put("updatedAt", String.valueOf(System.currentTimeMillis())).put("files", files).toString(2));
                     }
@@ -406,7 +414,7 @@ public class VoicePackManager {
                     copyFile(tmp, dst);
                     JSONArray files = new JSONArray().put(new JSONObject().put("key", "greet")
                             .put("file", CLIPS_DIR + "/greet" + ext).put("size", dst.length()).put("sha256", sha256Hex(dst)));
-                    writeFileText(new File(stageDir, MANIFEST_FILE), new JSONObject().put("version", 2).put("packId", id)
+                    writeFileText(new File(stageDir, MANIFEST_FILE), new JSONObject().put("version", 3).put("packId", id).put("gender", genderForPack(id))
                             .put("source", "https_download").put("updatedAt", String.valueOf(System.currentTimeMillis()))
                             .put("files", files).toString(2));
                 }

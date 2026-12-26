@@ -58,24 +58,29 @@ public class TalimAccessibilityService extends AccessibilityService {
     private static final String[] SENSITIVE_PACKAGES = {
             "net.one97.paytm", "com.phonepe.app", "com.google.android.apps.nbu.paisa.user",
             "in.org.npci.upiapp", "com.sbi.", "com.icicibank.", "com.snapwork.hdfc",
-            "com.axis.mobile", "com.msf.kbank", "com.paypal.", "com.amazon.mShop"
+            "com.axis.mobile", "com.msf.kbank", "com.paypal."
     };
 
     private static final String[] SENSITIVE_TEXT_HINTS = {
             "enter otp", "one time password", "one-time password", "verification code",
             "upi pin", "enter pin", "enter password", "cvv", "card number",
             "confirm payment", "proceed to pay", "send money", "pay now",
-            "bank transfer", "netbanking", "delete account", "factory reset",
-            "erase all data", "disable accessibility", "uninstall"
+            "bank transfer", "netbanking"
     };
 
+    private static final long MIN_SCREENSHOT_INTERVAL_MS = 1250L;
+
     private static volatile TalimAccessibilityService instance;
+    private static volatile boolean serviceConnected = false;
     private static volatile String lastPackage = "";
     private static volatile String lastClass = "";
     private static volatile long lastUpdateMs = 0L;
     private static volatile String lastActionStatus = "Idle";
     private static volatile String lastError = "";
     private static volatile long lastActionMs = 0L;
+    private static volatile String lastScreenshotError = "";
+    private static volatile long lastScreenshotAttemptMs = 0L;
+    private static final Object SCREENSHOT_LOCK = new Object();
 
     private HandlerThread gestureThread;
     private Handler gestureHandler;
@@ -100,6 +105,7 @@ public class TalimAccessibilityService extends AccessibilityService {
     public static String getLastActionStatus() { return lastActionStatus; }
     public static String getLastError() { return lastError; }
     public static long getLastActionMs() { return lastActionMs; }
+    public static String getLastScreenshotError() { return lastScreenshotError; }
 
     public static class ScreenElement {
         public final int index;
@@ -253,17 +259,12 @@ public class TalimAccessibilityService extends AccessibilityService {
 
     public static TalimAccessibilityService getInstance() {
         TalimAccessibilityService s = instance;
-        if (s == null) return null;
-        try {
-            if (s.getServiceInfo() == null) return null;
-        } catch (Throwable ignored) {
-            return null;
-        }
+        if (!serviceConnected || s == null) return null;
         return s;
     }
 
     public static boolean isServiceConnected() {
-        return getInstance() != null;
+        return serviceConnected && instance != null;
     }
 
     public static boolean isRunning() {
@@ -275,6 +276,16 @@ public class TalimAccessibilityService extends AccessibilityService {
         return lastPackage.isEmpty() ? "Unknown" : lastPackage;
     }
 
+    public static String getConnectionDiagnostic(boolean enabledInSettings) {
+        if (isServiceConnected()) return "Live AccessibilityService connected";
+        if (enabledInSettings) {
+            return "Enabled in Settings, but live service is unbound. On Realme UI / ColorOS: "
+                    + "App Info -> Allow restricted settings, Battery -> Unrestricted + Auto-launch, "
+                    + "Lock Talim AI in Recents, then toggle Accessibility OFF/ON.";
+        }
+        return "Accessibility service is turned OFF in Android Settings.";
+    }
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
@@ -283,17 +294,24 @@ public class TalimAccessibilityService extends AccessibilityService {
         lastUpdateMs = 0L;
         lastActionStatus = "Connected (ready)";
         lastError = "";
+        lastScreenshotError = "";
         lastSnapshot = Collections.emptyList();
+        if (gestureThread != null) {
+            try { gestureThread.quitSafely(); } catch (Throwable ignored) {}
+            gestureThread = null;
+        }
         gestureThread = new HandlerThread("TalimGestureThread");
         gestureThread.start();
         gestureHandler = new Handler(gestureThread.getLooper());
         instance = this;
+        serviceConnected = true;
         Log.i(TAG, "TalimAccessibilityService connected (live)");
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
         if (instance == this) {
+            serviceConnected = false;
             instance = null;
             lastPackage = "";
             lastClass = "";
@@ -329,6 +347,7 @@ public class TalimAccessibilityService extends AccessibilityService {
     @Override
     public void onDestroy() {
         if (instance == this) {
+            serviceConnected = false;
             instance = null;
             lastPackage = "";
             lastClass = "";
@@ -410,12 +429,12 @@ public class TalimAccessibilityService extends AccessibilityService {
             boolean enabledInSettings = device != null && device.isAccessibilityEnabledInSettings();
             TalimAccessibilityService svc = getInstance();
             if (svc == null) {
-                String why = enabledInSettings
-                        ? "Enabled in Settings, but live AccessibilityService instance is NOT bound (toggle OFF/ON or allow restricted settings)."
-                        : "Accessibility service is turned OFF in Android Settings.";
+                String why = getConnectionDiagnostic(enabledInSettings);
                 reading.put("ready", false).put("status", enabledInSettings ? "Disconnected" : "OFF").put("reason", why);
                 control.put("ready", false).put("status", enabledInSettings ? "Disconnected" : "OFF").put("reason", why);
                 return root.put("enabledInSettings", enabledInSettings).put("serviceConnected", false)
+                        .put("connectionNote", why)
+                        .put("lastScreenshotError", lastScreenshotError)
                         .put("sensitive", false).put("sensitiveReason", "")
                         .put("reading", reading).put("control", control);
             }
@@ -444,7 +463,7 @@ public class TalimAccessibilityService extends AccessibilityService {
                         .put("reason", "Gesture capability missing — disable & re-enable Talim AI in Accessibility Settings.");
             } else if (snap.sensitive) {
                 control.put("ready", false).put("status", "Paused (Guard)")
-                        .put("reason", "Sensitive screen guard active: " + snap.sensitiveReason);
+                        .put("reason", "Credential/payment guard active (" + snap.sensitiveReason + ") — screenshot, scroll & nav still allowed.");
             } else if (snap.elements.isEmpty()) {
                 control.put("ready", false).put("status", "Limited")
                         .put("reason", "Protected/empty window — global actions (Home/Back/Recents) still work.");
@@ -456,6 +475,8 @@ public class TalimAccessibilityService extends AccessibilityService {
             }
 
             root.put("enabledInSettings", true).put("serviceConnected", true)
+                    .put("connectionNote", "Live AccessibilityService connected")
+                    .put("lastScreenshotError", lastScreenshotError)
                     .put("activePackage", snap.packageName).put("elementCount", snap.elements.size())
                     .put("screenshotCapable", canShot).put("canGestures", canGestures)
                     .put("inOwnApp", inSelf)
@@ -518,6 +539,18 @@ public class TalimAccessibilityService extends AccessibilityService {
     public static SensitiveCheck detectSensitiveScreen(ScreenSnapshot snap) {
         if (snap == null) return new SensitiveCheck(false, "");
         return detectSensitiveScreen(snap.packageName, snap.elements);
+    }
+
+    public static boolean isStrictBankingOrOtpScreen(String pkg, String sensitiveReason) {
+        String p = pkg == null ? "" : pkg.toLowerCase(Locale.ROOT);
+        for (String sp : SENSITIVE_PACKAGES) {
+            if (p.contains(sp)) return true;
+        }
+        String r = sensitiveReason == null ? "" : sensitiveReason.toLowerCase(Locale.ROOT);
+        return r.contains("otp") || r.contains("upi") || r.contains("cvv")
+                || r.contains("card number") || r.contains("payment") || r.contains("pay now")
+                || r.contains("send money") || r.contains("bank transfer") || r.contains("netbanking")
+                || r.contains("verification code") || r.contains("pin");
     }
 
     public static SensitiveCheck detectSensitiveScreen(String pkg, List<ScreenElement> elements) {
@@ -597,10 +630,54 @@ public class TalimAccessibilityService extends AccessibilityService {
         return s.length() <= max ? s : s.substring(0, max - 1) + "…";
     }
 
+    public static String mapScreenshotErrorCode(int errorCode) {
+        switch (errorCode) {
+            case 1: return "Internal system screenshot error (code 1)";
+            case 2: return "Accessibility screenshot access denied — re-enable Talim AI in Accessibility Settings (code 2)";
+            case 3: return "Screenshot rate-limited (too frequent — wait ~1.3s and retry) (code 3)";
+            case 4: return "Invalid display for screenshot (code 4)";
+            case 5: return "Invalid/transitioning window for screenshot (code 5)";
+            case 6: return "Window is protected by FLAG_SECURE / DRM (banking/video apps block screenshots) (code 6)";
+            default: return "Android takeScreenshot failed (code " + errorCode + ")";
+        }
+    }
+
     public String captureScreenshotBase64(int maxWidth, int jpegQuality) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            lastScreenshotError = "Screenshot vision requires Android 11+ (API 30).";
+            recordActionStatus(false, "screenshot", lastScreenshotError);
+            return null;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            lastScreenshotError = "Screenshot skipped on Main UI Thread to prevent freeze.";
+            Log.w(TAG, lastScreenshotError);
+            return null;
+        }
+        synchronized (SCREENSHOT_LOCK) {
+            long now = System.currentTimeMillis();
+            long elapsed = now - lastScreenshotAttemptMs;
+            if (lastScreenshotAttemptMs > 0 && elapsed < MIN_SCREENSHOT_INTERVAL_MS) {
+                long sleepMs = MIN_SCREENSHOT_INTERVAL_MS - elapsed;
+                try { Thread.sleep(sleepMs); } catch (InterruptedException ignored) {
+                    lastScreenshotError = "Screenshot cooldown interrupted.";
+                    return null;
+                }
+            }
+            String shot = captureScreenshotOnce(maxWidth, jpegQuality, false);
+            if (shot == null && lastScreenshotError.contains("(code 3)")) {
+                // Single controlled retry after rate-limit interval expires
+                try { Thread.sleep(1300L); } catch (InterruptedException ignored) { return null; }
+                shot = captureScreenshotOnce(maxWidth, jpegQuality, true);
+            }
+            return shot;
+        }
+    }
+
+    private String captureScreenshotOnce(int maxWidth, int jpegQuality, boolean isRetry) {
+        lastScreenshotAttemptMs = System.currentTimeMillis();
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<String> result = new AtomicReference<>(null);
+        final AtomicReference<String> errRef = new AtomicReference<>("");
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, bgExecutor, new TakeScreenshotCallback() {
                 @Override
@@ -617,9 +694,12 @@ public class TalimAccessibilityService extends AccessibilityService {
                             ByteArrayOutputStream baos = new ByteArrayOutputStream();
                             scaled.compress(Bitmap.CompressFormat.JPEG, Math.max(30, Math.min(90, jpegQuality)), baos);
                             result.set(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP));
+                        } else {
+                            errRef.set("HardwareBuffer wrap returned null.");
                         }
                     } catch (Throwable t) {
-                        Log.w(TAG, "Screenshot encode error: " + t.getMessage());
+                        errRef.set("Screenshot encode error: " + t.getMessage());
+                        Log.w(TAG, errRef.get());
                     } finally {
                         try { screenshot.getHardwareBuffer().close(); } catch (Throwable ignored) {}
                         if (scaled != null && scaled != sw) scaled.recycle();
@@ -629,15 +709,30 @@ public class TalimAccessibilityService extends AccessibilityService {
                     }
                 }
                 @Override public void onFailure(int errorCode) {
-                    Log.w(TAG, "takeScreenshot failed code=" + errorCode);
+                    String mapped = mapScreenshotErrorCode(errorCode);
+                    errRef.set(mapped);
+                    Log.w(TAG, "takeScreenshot failed" + (isRetry ? " (retry)" : "") + ": " + mapped);
                     latch.countDown();
                 }
             });
-            latch.await(3, TimeUnit.SECONDS);
+            boolean finished = latch.await(4, TimeUnit.SECONDS);
+            if (!finished) {
+                errRef.set("Screenshot timed out after 4s (display/OEM throttle).");
+            }
         } catch (Throwable t) {
-            Log.w(TAG, "captureScreenshotBase64 error: " + t.getMessage());
+            errRef.set("captureScreenshotBase64 error: " + t.getMessage());
+            Log.w(TAG, errRef.get());
         }
-        return result.get();
+        String shot = result.get();
+        if (shot != null && !shot.isEmpty()) {
+            lastScreenshotError = "";
+            recordActionStatus(true, "screenshot", "Captured vision frame (" + shot.length() + " b64 chars)");
+            return shot;
+        }
+        String finalErr = errRef.get().isEmpty() ? "Screenshot returned empty frame." : errRef.get();
+        lastScreenshotError = finalErr;
+        recordActionStatus(false, "screenshot", finalErr);
+        return null;
     }
 
     // =========================================================================
@@ -703,9 +798,11 @@ public class TalimAccessibilityService extends AccessibilityService {
         String q = query.trim();
         String qLow = q.toLowerCase(Locale.ROOT);
 
-        // Enforce sensitive-screen guard on live window before touching any node
+        // Enforce sensitive-screen guard strictly on banking/payment/OTP screens and password nodes
         ScreenSnapshot snap = captureScreenSnapshot();
-        if (snap.sensitive) {
+        boolean isStrictSensitive = isStrictBankingOrOtpScreen(snap.packageName, snap.sensitiveReason);
+        boolean looksSensitiveTarget = qLow.matches(".*(password|pin|otp|cvv|pay|confirm payment|send money|transfer|card number).*");
+        if (isStrictSensitive || (snap.sensitive && looksSensitiveTarget)) {
             return new ActionResult(false, "guard", "Sensitive screen guard paused action: " + snap.sensitiveReason, true);
         }
 
@@ -1010,7 +1107,16 @@ public class TalimAccessibilityService extends AccessibilityService {
             recordActionStatus(false, "dispatchGesture", "OS rejected gesture dispatch (check Accessibility & restricted settings)");
             return false;
         }
-        try { latch.await(safeDur + 1800L, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+        try {
+            boolean done = latch.await(safeDur + 1800L, TimeUnit.MILLISECONDS);
+            if (!done) {
+                recordActionStatus(false, "dispatchGesture", "Gesture timed out after " + (safeDur + 1800L) + "ms");
+                return false;
+            }
+        } catch (InterruptedException ignored) {
+            recordActionStatus(false, "dispatchGesture", "Gesture wait interrupted");
+            return false;
+        }
         return ok.get();
     }
 

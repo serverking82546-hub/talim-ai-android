@@ -6,4 +6,6 @@
     <string name="notif_listener_label">Talim AI Notification Reader</string>
     <string name="notif_channel_orb">Talim Floating Orb &amp; Agent</string>
     <string name="notif_channel_orb_desc">Shows status while the floating Talim AI orb or screen control agent is active.</string>
+    <string name="notif_channel_live_call">Talim Live Voice Session</string>
+    <string name="notif_channel_live_call_desc">Shows an ongoing call-style notification with timer and End Conversation button during active voice sessions.</string>
 </resources>

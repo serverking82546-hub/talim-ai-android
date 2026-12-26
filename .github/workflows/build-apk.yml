@@ -167,7 +167,7 @@ jobs:
       - name: Upload Talim AI APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: talim-ai-apk
+          name: Talim-AI-v1.7.2
           path: dist/talim-ai.apk
           retention-days: 30
 

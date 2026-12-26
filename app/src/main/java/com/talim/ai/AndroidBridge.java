@@ -73,7 +73,7 @@ public class AndroidBridge {
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.7.1").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.7.2").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
@@ -116,7 +116,7 @@ public class AndroidBridge {
 
     @JavascriptInterface public void syncFirebaseBackupAsync(String payloadJson, int itemCount) {
         new Thread(() -> {
-            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.7.1");
+            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.7.2");
             emitJs("onNativeFirebaseSyncResult", res.toString());
             emitJs("onNativeFirebaseAuthStatus", cloudAuth.getStatusJson().toString());
         }, "TalimFbSync").start();
@@ -273,7 +273,11 @@ public class AndroidBridge {
     @JavascriptInterface public void openAppSettings() { device.openAppSettings(); }
     @JavascriptInterface public void openTtsSettings() { device.openTtsSettings(); }
     @JavascriptInterface public void openInstallTtsData() { device.openInstallTtsData(); }
-    @JavascriptInterface public void requestMicPermission() { activity.requestRuntimePermissions(); }
+    @JavascriptInterface public void requestMicPermission() { activity.requestMicPermissionOrOpenSettings(); }
+    @JavascriptInterface public String getMicPermissionStatusJson() {
+        try { return activity.getMicPermissionStatusJson().toString(); }
+        catch (Throwable t) { return errJson(t.getMessage()); }
+    }
 
     // -------------------------------------------------------------------------
     // LOCAL-FIRST STORAGE, GOOGLE DRIVE (appDataFolder) & JSON EXPORT/IMPORT
@@ -430,8 +434,10 @@ public class AndroidBridge {
         if (name != null) prefs.putString(SecurePrefs.K_USER_NAME, name);
         if (memoriesCsv != null) prefs.putString(SecurePrefs.K_USER_MEMORIES, memoriesCsv);
         if (voiceGender != null) {
-            prefs.putString(SecurePrefs.K_VOICE_GENDER, voiceGender);
-            voicePack.activatePack("female".equalsIgnoreCase(voiceGender) ? VoicePackManager.PACK_FEMALE : VoicePackManager.PACK_MALE);
+            String g = "female".equalsIgnoreCase(voiceGender) ? "female" : "male";
+            prefs.putString(SecurePrefs.K_VOICE_GENDER, g);
+            voicePack.activatePack("female".equals(g) ? VoicePackManager.PACK_FEMALE : VoicePackManager.PACK_MALE);
+            voice.applyGenderPreference(g);
         }
     }
 
@@ -481,34 +487,47 @@ public class AndroidBridge {
     @JavascriptInterface public String startTalkModeOrb() {
         try {
             if (!device.hasPermission(Manifest.permission.RECORD_AUDIO)) {
-                activity.requestRuntimePermissions();
+                boolean openingSettings = false;
+                JSONObject micInfo = activity.getMicPermissionStatusJson();
+                openingSettings = micInfo.optBoolean("permanentlyDenied", false);
+                activity.requestMicPermissionOrOpenSettings();
                 return new JSONObject().put("ok", false).put("needsMic", true)
-                        .put("error", "Microphone permission allow karo — phir Talk Mode start karo.").toString();
+                        .put("permanentlyDenied", openingSettings)
+                        .put("error", openingSettings
+                                ? "Microphone permanently denied — App Settings khul rahi hai, wahan allow karo."
+                                : "Microphone permission allow karo — phir Live Voice Session start karo.").toString();
             }
-            if (!device.isOverlayGranted()) {
-                // Fallback to in-app Talk Mode immediately while prompting user to enable Overlay for cross-app control!
-                voice.setWakeModeEnabled(true, true);
-                device.openOverlaySettings();
-                return new JSONObject().put("ok", true).put("inAppOnly", true).put("needsOverlay", true)
-                        .put("message", "In-app Talk Mode ON! Overlay allow karo taaki YouTube/dusre apps par bhi chale.").toString();
+            if (!android.speech.SpeechRecognizer.isRecognitionAvailable(activity)) {
+                return new JSONObject().put("ok", false).put("micUnavailable", true)
+                        .put("error", "Speech Recognition service is device par available nahi hai.").toString();
             }
-            // Stop duplicate in-app mic before foreground Orb takes over
+            // Stop duplicate in-app mic before foreground Live Voice Session service takes over
             voice.setWakeModeEnabled(false, false);
             Intent i = new Intent(activity, FloatingOrbService.class)
                     .setAction(FloatingOrbService.ACTION_START_TALK_MODE);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) activity.startForegroundService(i);
             else activity.startService(i);
-            return new JSONObject().put("ok", true).put("overlay", true)
-                    .put("message", "Talk Mode ON! Ab screen par rehkar bolo: 'open youtube', 'volume badhao', 'scroll down', 'tap Search'.").toString();
+            boolean hasOverlay = device.isOverlayGranted();
+            return new JSONObject().put("ok", true)
+                    .put("overlay", hasOverlay)
+                    .put("inAppOnly", !hasOverlay)
+                    .put("needsOverlay", !hasOverlay)
+                    .put("message", hasOverlay
+                            ? "LIVE VOICE SESSION ON! Call notification + Orb active — bolo 'open youtube', 'volume badhao', 'scroll down'."
+                            : "LIVE VOICE SESSION ON (call notification active)! Overlay allow karo taaki Floating Orb har app par dikhe.").toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
     @JavascriptInterface public void stopTalkModeOrb() {
-        voice.setWakeModeEnabled(false, false);
+        endLiveVoiceSession();
+    }
+
+    @JavascriptInterface public void endLiveVoiceSession() {
+        voice.endLiveSession();
         if (FloatingOrbService.isRunning()) {
             try {
                 activity.startService(new Intent(activity, FloatingOrbService.class)
-                        .setAction(FloatingOrbService.ACTION_STOP_TALK_MODE));
+                        .setAction(FloatingOrbService.ACTION_END_CONVERSATION));
             } catch (Throwable ignored) {}
         }
     }
@@ -549,7 +568,10 @@ public class AndroidBridge {
             if (acc == null) return errJson("Accessibility Service live connected nahi hai.");
 
             TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
-            if (snap.sensitive && !type.equals("back") && !type.equals("home") && !type.equals("recents") && !type.equals("notifications")) {
+            boolean guardExempt = type.equals("back") || type.equals("home") || type.equals("recents")
+                    || type.equals("notifications") || type.equals("quick_settings")
+                    || type.equals("screenshot") || type.equals("lock") || type.equals("scroll");
+            if (snap.sensitive && !guardExempt) {
                 return new TalimAccessibilityService.ActionResult(false, "guard",
                         "Sensitive screen guard paused action: " + snap.sensitiveReason, true).toJson(type).toString();
             }
@@ -615,12 +637,15 @@ public class AndroidBridge {
             TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
             if (acc == null) { emitJs("onNativeScreenSummary", errJson("Accessibility OFF — Control tab se live enable karo.")); return; }
             TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
-            String jpeg = (vision && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true)) ? acc.captureScreenshotBase64(720, 62) : null;
+            boolean wantShot = vision && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true);
+            String jpeg = wantShot ? acc.captureScreenshotBase64(720, 62) : null;
+            String shotErr = (wantShot && jpeg == null) ? TalimAccessibilityService.getLastScreenshotError() : "";
             GeminiClient.GeminiReply r = gemini.readAndExplainScreen(q, snap, jpeg);
             try {
                 emitJs("onNativeScreenSummary", new JSONObject().put("ok", r.ok).put("package", snap.packageName)
                         .put("elementCount", snap.elements.size()).put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
                         .put("text", r.text).put("model", r.modelUsed).put("latencyMs", r.latencyMs).put("error", r.error)
+                        .put("screenshotError", shotErr)
                         .put("usedVision", jpeg != null).toString());
             } catch (Exception ignored) {}
         }, "TalimReadScreen").start();
@@ -652,6 +677,7 @@ public class AndroidBridge {
 
     @JavascriptInterface public String activateVoicePack(String packId) {
         voicePack.activatePack(packId);
+        voice.applyGenderPreference(VoicePackManager.genderForPack(packId));
         return voice.getVoiceStatusJson().toString();
     }
 

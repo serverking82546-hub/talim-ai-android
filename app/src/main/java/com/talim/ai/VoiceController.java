@@ -89,6 +89,8 @@ public class VoiceController {
         void onWakeStateChanged(String sessionState, boolean wakeEnabled);
         void onCommandReady(String commandText, boolean fromWakeInline);
         void onDismissed();
+        default void onSessionPhaseChanged(String phase, String detail) {}
+        default void onPartialText(String partialText) {}
     }
 
     public interface PlaybackStateListener {
@@ -104,16 +106,77 @@ public class VoiceController {
         }
     }
 
+    // Verified gender token patterns — ALWAYS check female BEFORE male so "female" never matches "male"!
+    private static final Pattern FEMALE_WORD_PATTERN = Pattern.compile("(^|[^a-z])female([^a-z]|$)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern MALE_WORD_PATTERN = Pattern.compile("(^|[^a-z])male([^a-z]|$)", Pattern.CASE_INSENSITIVE);
+
+    // Verified Google Android TTS & Cloud TTS voice IDs (corrected in v1.7.2: hi-in-x-hia is FEMALE, hid/hie are MALE!)
+    private static final String[] FEMALE_VOICE_IDS = {
+            "hi-in-x-hia", "hi-in-wavenet-a", "hi-in-wavenet-d", "hi-in-wavenet-e",
+            "hi-in-standard-a", "hi-in-standard-d", "hi-in-standard-e",
+            "hi-in-neural2-a", "hi-in-neural2-d",
+            "en-in-wavenet-a", "en-in-wavenet-d", "en-in-standard-a", "en-in-standard-d",
+            "en-in-neural2-a", "en-in-neural2-d",
+            "en-us-x-sfg",
+            "aditi", "swara", "heera", "neerja", "kavya", "lekha", "zira", "samantha", "veena", "kajal", "ananya"
+    };
+
+    private static final String[] MALE_VOICE_IDS = {
+            "hi-in-x-hid", "hi-in-x-hie", "hi-in-wavenet-b", "hi-in-wavenet-c",
+            "hi-in-standard-b", "hi-in-standard-c",
+            "hi-in-neural2-b", "hi-in-neural2-c",
+            "en-in-x-end", "en-in-x-ene",
+            "en-in-wavenet-b", "en-in-wavenet-c", "en-in-standard-b", "en-in-standard-c",
+            "en-in-neural2-b", "en-in-neural2-c",
+            "en-gb-x-gbb", "en-gb-x-gbd", "en-gb-x-rjs",
+            "en-au-x-aub", "en-au-x-aud",
+            "en-us-x-iol", "en-us-x-iom", "en-us-x-tpd",
+            "madhur", "prabhat", "ravi", "david", "mark", "rishi", "aman", "aarav", "kabir"
+    };
+
+    /**
+     * Deterministic, unit-testable voice gender classifier checking Android Voice.getFeatures()
+     * metadata first, then word-boundary tokens ("female" checked before "male"), then verified IDs.
+     * Returns "female", "male", or "unknown".
+     */
+    public static String classifyVoiceGender(String voiceName, Set<String> features) {
+        if (features != null) {
+            for (String f : features) {
+                if (f == null) continue;
+                String fl = f.trim().toLowerCase(Locale.ROOT);
+                if (fl.equals("female") || fl.equals("gender=female") || fl.contains("#female")) return "female";
+                if (fl.equals("male") || fl.equals("gender=male") || fl.contains("#male")) return "male";
+            }
+        }
+        String n = voiceName == null ? "" : voiceName.trim().toLowerCase(Locale.ROOT);
+        if (n.isEmpty()) return "unknown";
+        if (n.contains("#female") || FEMALE_WORD_PATTERN.matcher(n).find()) return "female";
+        if (n.contains("#male") || MALE_WORD_PATTERN.matcher(n).find()) return "male";
+        for (String fid : FEMALE_VOICE_IDS) {
+            if (n.contains(fid)) return "female";
+        }
+        for (String mid : MALE_VOICE_IDS) {
+            if (n.contains(mid)) return "male";
+        }
+        return "unknown";
+    }
+
     private final Context context;
     private final SecurePrefs prefs;
     private final VoicePackManager voicePack;
     private final AudioManager audioManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private AudioFocusRequest focusRequest;
+    private boolean btScoActive = false;
     private final AudioManager.OnAudioFocusChangeListener focusListener = focusChange -> {
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
-            Log.w(TAG, "AudioFocus lost — stopping playback");
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            Log.w(TAG, "AudioFocus interrupted (code=" + focusChange + ") — pausing playback");
             stopSpeakingInternal();
+            if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                stopListeningInternal();
+                setSessionPhase("Paused", "Audio focus lost (call or other media app)");
+                if (this.wakeModeEnabled) scheduleWakeRestart(3500L);
+            }
             onSpeechEnded();
         }
     };
@@ -124,6 +187,9 @@ public class VoiceController {
     private volatile String ttsEnginePkg = "";
     private volatile String ttsLastError = "";
     private volatile String activeVoiceLabel = "";
+    private volatile String activeVoiceGender = "unknown";
+    private volatile boolean voiceGenderMatched = false;
+    private volatile String lastAppliedGender = "";
     private volatile int hiVoiceCount = 0;
     private volatile int enVoiceCount = 0;
     private volatile String playbackState = "idle";
@@ -136,6 +202,8 @@ public class VoiceController {
 
     private volatile boolean wakeModeEnabled = false;
     private volatile String sessionState = SESSION_STANDBY;
+    private volatile String sessionPhase = "Idle";
+    private volatile long sessionStartMs = 0L;
     private volatile boolean duckingForSpeech = false;
     private Runnable restartWakeRunnable;
     private Runnable pendingInitFallbackRunnable;
@@ -168,13 +236,32 @@ public class VoiceController {
                 case "external_playing":
                     playbackState = boolArg ? "playing" : (muted ? "muted" : "idle");
                     speaking = boolArg;
+                    if (wakeModeEnabled) setSessionPhase(boolArg ? "Speaking" : (SESSION_ACTIVE.equals(sessionState) ? "Listening" : "Standby"), "");
                     emitPlaybackState();
+                    break;
+                case "voice_gender": {
+                    String g = boolArg ? "female" : "male";
+                    lastAppliedGender = "";
+                    applyPreferredVoice(g);
+                    emitPlaybackState();
+                    break;
+                }
+                case "session_ended":
+                    wakeModeEnabled = false;
+                    sessionState = SESSION_STANDBY;
+                    sessionStartMs = 0L;
+                    setSessionPhase("Idle", "");
+                    cancelPendingWakeRestart();
+                    stopListeningInternal();
+                    stopBluetoothScoSafe();
+                    emitWakeState();
                     break;
                 case "stop_wake":
                     wakeModeEnabled = false;
                     sessionState = SESSION_STANDBY;
                     cancelPendingWakeRestart();
                     stopListeningInternal();
+                    stopBluetoothScoSafe();
                     emitWakeState();
                     break;
                 default:
@@ -228,8 +315,73 @@ public class VoiceController {
     }
 
     public String getSessionState() { return sessionState; }
+    public String getSessionPhase() { return sessionPhase; }
+    public long getSessionStartMs() { return sessionStartMs; }
     public boolean isWakeModeEnabled() { return wakeModeEnabled; }
     public String getTtsLastError() { return ttsLastError; }
+
+    public void setSessionPhase(String phase, String detail) {
+        String p = (phase == null || phase.trim().isEmpty()) ? "Idle" : phase.trim();
+        this.sessionPhase = p;
+        SessionCommandListener l = sessionListener;
+        if (l != null) l.onSessionPhaseChanged(p, detail == null ? "" : detail);
+    }
+
+    public void applyGenderPreference(String gender) {
+        String g = "female".equalsIgnoreCase(gender) ? "female" : "male";
+        prefs.putString(SecurePrefs.K_VOICE_GENDER, g);
+        lastAppliedGender = "";
+        mainHandler.post(() -> {
+            applyPreferredVoice(g);
+            emitPlaybackState();
+        });
+        broadcastBus("voice_gender", "female".equals(g));
+    }
+
+    private boolean isInPhoneCall() {
+        if (audioManager == null) return false;
+        try {
+            int mode = audioManager.getMode();
+            return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void startBluetoothScoSafe() {
+        if (audioManager == null || btScoActive) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioManager.isBluetoothScoAvailableOffCall()) {
+                android.media.AudioDeviceInfo[] outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+                boolean hasBtHeadset = false;
+                for (android.media.AudioDeviceInfo info : outputs) {
+                    int t = info.getType();
+                    if (t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                            || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+                        hasBtHeadset = true;
+                        break;
+                    }
+                }
+                if (hasBtHeadset && !audioManager.isBluetoothScoOn()) {
+                    audioManager.startBluetoothSco();
+                    audioManager.setBluetoothScoOn(true);
+                    btScoActive = true;
+                    Log.i(TAG, "Bluetooth headset SCO audio route enabled");
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Bluetooth SCO enable skipped: " + t.getMessage());
+        }
+    }
+
+    private void stopBluetoothScoSafe() {
+        if (audioManager == null || !btScoActive) return;
+        try {
+            audioManager.setBluetoothScoOn(false);
+            audioManager.stopBluetoothSco();
+        } catch (Throwable ignored) {}
+        btScoActive = false;
+    }
 
     public int getMediaVolume() {
         try { return audioManager != null ? audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) : -1; }
@@ -287,21 +439,53 @@ public class VoiceController {
         prefs.putBoolean(SecurePrefs.K_WAKE_MODE_ENABLED, enabled);
         if (!enabled) {
             sessionState = SESSION_STANDBY;
+            sessionStartMs = 0L;
+            setSessionPhase("Idle", "");
             cancelPendingWakeRestart();
             stopListening();
+            stopBluetoothScoSafe();
+            emitWakeState();
+            return;
+        }
+        // Check RECORD_AUDIO right before activating continuous session
+        if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            wakeModeEnabled = false;
+            sessionState = SESSION_STANDBY;
+            sessionStartMs = 0L;
+            setSessionPhase("Permission Needed", "RECORD_AUDIO denied");
             emitWakeState();
             return;
         }
         // Release any duplicate mic listener in the other component (Activity <-> FloatingOrbService)
         broadcastBus("stop_wake", false);
         wakeBackoffStep = 0;
+        if (sessionStartMs <= 0L) sessionStartMs = System.currentTimeMillis();
         sessionState = startActiveImmediately ? SESSION_ACTIVE : SESSION_STANDBY;
+        startBluetoothScoSafe();
+        setSessionPhase(startActiveImmediately ? "Listening" : "Standby", "");
         emitWakeState();
         startWakeLoopTick();
     }
 
+    public void endLiveSession() {
+        wakeModeEnabled = false;
+        prefs.putBoolean(SecurePrefs.K_WAKE_MODE_ENABLED, false);
+        sessionState = SESSION_STANDBY;
+        sessionStartMs = 0L;
+        pendingSpeakText = null;
+        cancelPendingWakeRestart();
+        stopSpeakingInternal();
+        stopListeningInternal();
+        abandonSpeechAudioFocus();
+        stopBluetoothScoSafe();
+        setSessionPhase("Idle", "Session ended");
+        emitWakeState();
+        broadcastBus("session_ended", false);
+    }
+
     public void forceExitActiveSession() {
         sessionState = SESSION_STANDBY;
+        setSessionPhase("Standby", "");
         emitWakeState();
     }
 
@@ -321,8 +505,9 @@ public class VoiceController {
     private void scheduleWakeRestart(long delayMs) {
         cancelPendingWakeRestart();
         if (!wakeModeEnabled || duckingForSpeech || speaking) return;
+        long safeDelay = Math.max(900L, delayMs);
         restartWakeRunnable = this::startWakeLoopTick;
-        mainHandler.postDelayed(restartWakeRunnable, delayMs);
+        mainHandler.postDelayed(restartWakeRunnable, safeDelay);
     }
 
     private int wakeBackoffStep = 0;
@@ -340,19 +525,48 @@ public class VoiceController {
 
     private void startWakeLoopTick() {
         if (!wakeModeEnabled || speaking || duckingForSpeech || recognizerBusy) return;
+        if (isInPhoneCall()) {
+            setSessionPhase("Paused", "Phone call active");
+            scheduleWakeRestart(2800L);
+            return;
+        }
+        if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "RECORD_AUDIO revoked mid-session — ending live voice session");
+            endLiveSession();
+            return;
+        }
         startListeningInternal(new ListenCallback() {
-            @Override public void onReady() {}
-            @Override public void onPartial(String text) {}
+            @Override public void onReady() {
+                if (wakeModeEnabled && !speaking) {
+                    setSessionPhase(SESSION_ACTIVE.equals(sessionState) ? "Listening" : "Standby", "");
+                    emitPlaybackState();
+                }
+            }
+            @Override public void onPartial(String text) {
+                SessionCommandListener l = sessionListener;
+                if (l != null && text != null && !text.trim().isEmpty()) l.onPartialText(text.trim());
+            }
             @Override public void onError(String message) {
                 if (wakeModeEnabled && !speaking && !duckingForSpeech) {
-                    scheduleWakeRestart(nextWakeDelayMs(message != null && message.contains("error")));
+                    boolean fatal = message != null && (message.toLowerCase(Locale.ROOT).contains("error")
+                            || message.toLowerCase(Locale.ROOT).contains("permission"));
+                    if (message != null && message.contains("permission")) {
+                        endLiveSession();
+                        return;
+                    }
+                    scheduleWakeRestart(nextWakeDelayMs(fatal));
                 }
             }
             @Override public void onResult(String text) {
                 wakeBackoffStep = 0;
                 if (speaking || duckingForSpeech) return; // Echo guard
+                if (text == null || text.trim().isEmpty()) {
+                    if (wakeModeEnabled) scheduleWakeRestart(1000L);
+                    return;
+                }
                 if (isDismissCommand(text)) {
                     sessionState = SESSION_STANDBY;
+                    setSessionPhase("Standby", "");
                     emitWakeState();
                     speak("Theek hai, zaroorat ho to Talim bol kar bula lena.");
                     if (sessionListener != null) sessionListener.onDismissed();
@@ -362,6 +576,8 @@ public class VoiceController {
                     WakeParseResult wp = parseWakeWord(text);
                     if (wp.matched) {
                         sessionState = SESSION_ACTIVE;
+                        if (sessionStartMs <= 0L) sessionStartMs = System.currentTimeMillis();
+                        setSessionPhase(wp.inlineCommand.isEmpty() ? "Listening" : "Processing", "");
                         emitWakeState();
                         if (!wp.inlineCommand.isEmpty()) {
                             if (sessionListener != null) sessionListener.onCommandReady(wp.inlineCommand, true);
@@ -375,6 +591,8 @@ public class VoiceController {
                 } else {
                     WakeParseResult wp = parseWakeWord(text);
                     String cmd = (wp.matched && !wp.inlineCommand.isEmpty()) ? wp.inlineCommand : text;
+                    setSessionPhase("Processing", cmd);
+                    emitPlaybackState();
                     if (sessionListener != null) sessionListener.onCommandReady(cmd, false);
                     // Safety net: keep ACTIVE_SESSION alive even if a command produces no TTS (canceled if TTS starts)
                     scheduleWakeRestart(2200L);
@@ -526,6 +744,7 @@ public class VoiceController {
         duckingForSpeech = true;
         cancelPendingWakeRestart();
         stopListening(); // Hard pause/duck wake recognizer while speaking to stop echo loops
+        if (wakeModeEnabled) setSessionPhase("Speaking", "");
     }
 
     private void onSpeechEnded() {
@@ -536,25 +755,31 @@ public class VoiceController {
             playbackState = muted ? "muted" : "idle";
             activeSource = "none";
         }
+        if (wakeModeEnabled) {
+            setSessionPhase(SESSION_ACTIVE.equals(sessionState) ? "Listening" : "Standby", "");
+        }
         emitPlaybackState();
         broadcastBus("external_playing", false);
-        if (wakeModeEnabled) scheduleWakeRestart(850L);
+        if (wakeModeEnabled) scheduleWakeRestart(900L);
     }
 
     private void applyPreferredVoice(String gender) {
         if (tts == null) return;
-        boolean wantFemale = "female".equalsIgnoreCase(gender);
+        String wantGender = "female".equalsIgnoreCase(gender) ? "female" : "male";
+        boolean wantFemale = "female".equals(wantGender);
         boolean voiceSetOk = false;
+        boolean matchedGender = false;
+        String chosenGender = "unknown";
         try {
             Set<Voice> voices = tts.getVoices();
             if (voices != null && !voices.isEmpty()) {
                 Voice best = null;
-                int bestScore = -1;
+                int bestScore = Integer.MIN_VALUE;
+                String bestClassified = "unknown";
                 for (Voice v : voices) {
                     if (v == null || v.getLocale() == null) continue;
                     String lang = v.getLocale().getLanguage().toLowerCase(Locale.ROOT);
                     String country = v.getLocale().getCountry().toUpperCase(Locale.ROOT);
-                    String name = v.getName() == null ? "" : v.getName().toLowerCase(Locale.ROOT);
                     int score = 0;
                     if (lang.equals("hi") && country.equals("IN")) score += 45;
                     else if (lang.equals("en") && country.equals("IN")) score += 38;
@@ -565,21 +790,27 @@ public class VoiceController {
                     // Strongly prefer offline-ready voices so TTS never fails silently offline
                     if (!v.isNetworkConnectionRequired()) score += 30;
 
-                    boolean looksFemale = name.contains("female") || name.contains("hid") || name.contains("hie")
-                            || name.contains("aditi") || name.contains("swara") || name.contains("heera")
-                            || name.contains("neerja") || name.contains("kavya") || name.contains("-c-") || name.contains("-a-");
-                    boolean looksMale = name.contains("male") || name.contains("hia") || name.contains("hib")
-                            || name.contains("madhur") || name.contains("prabhat") || name.contains("ravi")
-                            || name.contains("-d-") || name.contains("-b-");
-                    if (wantFemale && looksFemale) score += 20;
-                    if (!wantFemale && looksMale) score += 20;
-                    if (score > bestScore) { bestScore = score; best = v; }
+                    String vGender = classifyVoiceGender(v.getName(), v.getFeatures());
+                    if (wantGender.equals(vGender)) score += 100;
+                    else if (!"unknown".equals(vGender)) score -= 100;
+
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = v;
+                        bestClassified = vGender;
+                    }
                 }
                 if (best != null) {
                     int vr = tts.setVoice(best);
                     if (vr == TextToSpeech.SUCCESS) {
                         voiceSetOk = true;
-                        activeVoiceLabel = best.getName() + " (" + best.getLocale().toLanguageTag() + ")";
+                        chosenGender = bestClassified;
+                        matchedGender = wantGender.equals(bestClassified);
+                        activeVoiceGender = bestClassified;
+                        voiceGenderMatched = matchedGender;
+                        activeVoiceLabel = best.getName() + " (" + best.getLocale().toLanguageTag()
+                                + (matchedGender ? ", " + wantGender : (", " + (bestClassified.equals("unknown") ? "pitch-adjusted " + wantGender : bestClassified + " fallback"))) + ")";
+                        Log.i(TAG, "Voice selected want=" + wantGender + " actual=" + activeVoiceLabel + " score=" + bestScore);
                     } else {
                         Log.w(TAG, "setVoice failed code=" + vr + " for " + best.getName());
                     }
@@ -590,7 +821,9 @@ public class VoiceController {
                 for (Locale loc : fallbacks) {
                     int lr = tts.setLanguage(loc);
                     if (lr != TextToSpeech.LANG_MISSING_DATA && lr != TextToSpeech.LANG_NOT_SUPPORTED) {
-                        activeVoiceLabel = loc.toLanguageTag() + " (locale)";
+                        activeVoiceLabel = loc.toLanguageTag() + " (locale, pitch-adjusted " + wantGender + ")";
+                        activeVoiceGender = "unknown";
+                        voiceGenderMatched = false;
                         voiceSetOk = true;
                         break;
                     }
@@ -600,8 +833,14 @@ public class VoiceController {
                     ttsLastError = "Hindi/English TTS voice data missing — tap Install Voices.";
                 }
             }
-            tts.setPitch(wantFemale ? 1.10f : 0.90f);
-            tts.setSpeechRate(wantFemale ? 1.02f : 0.98f);
+            // Subtle natural pitch adjustment when exact native voice matches; stronger shift only if single-voice fallback
+            float pitch = matchedGender
+                    ? (wantFemale ? 1.03f : 0.96f)
+                    : (wantFemale ? (chosenGender.equals("male") ? 1.24f : 1.10f) : (chosenGender.equals("female") ? 0.80f : 0.86f));
+            float rate = wantFemale ? 1.02f : 0.98f;
+            tts.setPitch(pitch);
+            tts.setSpeechRate(rate);
+            lastAppliedGender = wantGender;
         } catch (Throwable t) {
             Log.w(TAG, "applyPreferredVoice error: " + t.getMessage());
         }
@@ -636,10 +875,13 @@ public class VoiceController {
             if ("READY".equals(ttsState)) scanVoices();
             int vol = getMediaVolume();
             int maxVol = getMediaMaxVolume();
+            String gender = prefs.getString(SecurePrefs.K_VOICE_GENDER, "male");
             j.put("ttsState", ttsState);
             j.put("ttsEngine", ttsEnginePkg);
             j.put("ttsLastError", ttsLastError);
             j.put("activeVoice", activeVoiceLabel);
+            j.put("activeVoiceGender", activeVoiceGender);
+            j.put("voiceGenderMatched", voiceGenderMatched);
             j.put("hiVoiceCount", hiVoiceCount);
             j.put("enVoiceCount", enVoiceCount);
             j.put("mediaVolume", vol);
@@ -649,8 +891,10 @@ public class VoiceController {
             j.put("muted", muted);
             j.put("speaking", speaking);
             j.put("activeSource", activeSource);
-            j.put("gender", prefs.getString(SecurePrefs.K_VOICE_GENDER, "male"));
+            j.put("gender", gender);
             j.put("sessionState", sessionState);
+            j.put("sessionPhase", sessionPhase);
+            j.put("sessionStartMs", sessionStartMs);
             j.put("wakeModeEnabled", wakeModeEnabled);
             if (voicePack != null) {
                 j.put("activePack", voicePack.getActivePackId());
@@ -779,7 +1023,10 @@ public class VoiceController {
 
             // Priority 3: Native Android TextToSpeech (STREAM_MUSIC + AudioFocus)
             if ("READY".equals(ttsState) && tts != null) {
-                applyPreferredVoice(prefs.getString(SecurePrefs.K_VOICE_GENDER, "male"));
+                String wantedGender = prefs.getString(SecurePrefs.K_VOICE_GENDER, "male");
+                if (!wantedGender.equalsIgnoreCase(lastAppliedGender)) {
+                    applyPreferredVoice(wantedGender);
+                }
                 requestSpeechAudioFocus();
                 onSpeechBegan();
                 String uid = "talim_" + UUID.randomUUID();
@@ -943,7 +1190,12 @@ public class VoiceController {
                 @Override public void onBeginningOfSpeech() {}
                 @Override public void onRmsChanged(float rmsdB) {}
                 @Override public void onBufferReceived(byte[] buffer) {}
-                @Override public void onEndOfSpeech() {}
+                @Override public void onEndOfSpeech() {
+                    if (!userInitiated && wakeModeEnabled && !speaking && SESSION_ACTIVE.equals(sessionState)) {
+                        setSessionPhase("Processing", "");
+                        emitPlaybackState();
+                    }
+                }
                 @Override public void onError(int error) {
                     recognizerBusy = false;
                     // Recreate recognizer only on fatal engine/busy errors to prevent chime loops
@@ -968,8 +1220,11 @@ public class VoiceController {
                     String best = (list != null && !list.isEmpty()) ? list.get(0) : "";
                     if (!best.trim().isEmpty()) {
                         if (callback != null) callback.onResult(best.trim());
-                    } else if (callback != null) {
-                        callback.onError("Kuch sunai nahi diya.");
+                    } else {
+                        if (callback != null) callback.onError("Kuch sunai nahi diya.");
+                        if (!userInitiated && wakeModeEnabled && !speaking && !duckingForSpeech) {
+                            scheduleWakeRestart(1000L);
+                        }
                     }
                 }
                 @Override public void onPartialResults(Bundle partialResults) {
@@ -1045,6 +1300,7 @@ public class VoiceController {
         stopListening();
         releaseMediaPlayer();
         abandonSpeechAudioFocus();
+        stopBluetoothScoSafe();
         if (tts != null) { try { tts.stop(); tts.shutdown(); } catch (Throwable ignored) {} tts = null; }
     }
 }

@@ -79,6 +79,7 @@ public class SecurePrefs {
     public static final String K_ONBOARDING_COMPLETE = "onboarding_complete_v150";
     public static final String K_ONBOARD_GOOGLE_DONE = "onboard_google_done";
     public static final String K_CAMERA_PERM_REQUESTED = "camera_perm_requested";
+    public static final String K_MIC_PERM_REQUESTED = "mic_perm_requested";
     public static final String K_USE_VISION_SCREEN = "use_vision_screen";
     public static final String K_WEB_GROUNDING_MODE = "web_grounding_mode";
     public static final String K_GITHUB_REPO = "github_repo";

@@ -399,10 +399,48 @@ public class MainActivity extends Activity {
 
     public void requestRuntimePermissions() {
         List<String> needed = new ArrayList<>();
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.RECORD_AUDIO);
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            prefs.putBoolean(SecurePrefs.K_MIC_PERM_REQUESTED, true);
+            needed.add(Manifest.permission.RECORD_AUDIO);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.POST_NOTIFICATIONS);
         if (!needed.isEmpty()) requestPermissions(needed.toArray(new String[0]), REQ_RUNTIME_PERMS);
+    }
+
+    public boolean requestMicPermissionOrOpenSettings() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true;
+        boolean askedBefore = prefs.getBoolean(SecurePrefs.K_MIC_PERM_REQUESTED, false);
+        if (askedBefore && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+            device.openAppSettings();
+            return false;
+        }
+        prefs.putBoolean(SecurePrefs.K_MIC_PERM_REQUESTED, true);
+        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RUNTIME_PERMS);
+        return false;
+    }
+
+    public JSONObject getMicPermissionStatusJson() {
+        JSONObject j = new JSONObject();
+        try {
+            boolean granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+            boolean askedBefore = prefs.getBoolean(SecurePrefs.K_MIC_PERM_REQUESTED, false);
+            boolean rationale = !granted && shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
+            boolean permanentlyDenied = !granted && askedBefore && !rationale;
+            boolean micHardware = getPackageManager().hasSystemFeature(PackageManager.FEATURE_MICROPHONE);
+            boolean srAvailable = android.speech.SpeechRecognizer.isRecognitionAvailable(this);
+            j.put("granted", granted)
+             .put("permanentlyDenied", permanentlyDenied)
+             .put("micHardware", micHardware)
+             .put("speechRecognizerAvailable", srAvailable)
+             .put("available", micHardware || srAvailable)
+             .put("message", granted
+                     ? (srAvailable ? "Microphone granted & speech recognizer ready." : "Microphone granted, but Speech Recognition service unavailable.")
+                     : (permanentlyDenied
+                         ? "Microphone permanently denied — open App Settings to enable it."
+                         : "Microphone permission required for voice commands and live voice sessions."));
+        } catch (Exception ignored) {}
+        return j;
     }
 
     public boolean requestCameraPermissionOrOpenSettings() {

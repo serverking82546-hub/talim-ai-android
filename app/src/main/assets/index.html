@@ -1357,8 +1357,16 @@
           "Hello! Main Talim AI hoon. Bol kar mujhse phone control karwao ya kuch bhi poocho."
         </div>
         <div class="voice-status" id="voice-status">Tap Talim robot or mic to speak</div>
-        <div style="display:flex; justify-content:center; gap:6px; margin-bottom:8px;">
+        <div style="display:flex; justify-content:center; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
           <span class="badge-pill" id="wake-session-badge">STANDBY</span>
+          <span class="badge-pill" id="live-call-banner" style="display:none; background:rgba(34,197,94,0.18); border-color:rgba(34,197,94,0.55); color:#86efac;">
+            ● LIVE <span id="live-call-timer" style="font-variant-numeric:tabular-nums; margin-left:4px;">00:00:00</span> · <span id="live-call-phase">Listening</span>
+          </span>
+          <button type="button" class="cmd-chip" id="live-call-end-btn" style="display:none; background:rgba(239,68,68,0.24); border-color:rgba(248,113,113,0.65); color:#fecaca;" onclick="endLiveConversationUI()">End Conversation</button>
+        </div>
+        <div id="mic-perm-banner" style="display:none; margin:0 12px 8px; padding:8px 10px; border-radius:12px; font-size:11px; line-height:1.4; background:rgba(239,68,68,0.14); border:1px solid rgba(248,113,113,0.45); color:#fecaca; text-align:center;">
+          <span id="mic-perm-msg">Microphone permission required for live voice sessions.</span>
+          <button type="button" class="cmd-chip" style="margin-left:6px; padding:3px 9px;" onclick="requestMicPermissionUI()">Allow / Settings</button>
         </div>
 
         <div class="cmd-chips" style="margin-bottom:8px;">
@@ -2711,6 +2719,76 @@
       updateVoicePrefButtons();
     }
 
+    let liveCallStartMs = 0;
+    let liveCallPhase = "Listening";
+    let liveCallTimerInterval = null;
+
+    function formatCallTimerHHMMSS(ms) {
+      const total = Math.max(0, Math.floor((ms || 0) / 1000));
+      const h = String(Math.floor(total / 3600)).padStart(2, "0");
+      const m = String(Math.floor((total % 3600) / 60)).padStart(2, "0");
+      const s = String(total % 60).padStart(2, "0");
+      return h + ":" + m + ":" + s;
+    }
+
+    function updateLiveCallBannerUI() {
+      const banner = document.getElementById("live-call-banner");
+      const timerEl = document.getElementById("live-call-timer");
+      const phaseEl = document.getElementById("live-call-phase");
+      const endBtn = document.getElementById("live-call-end-btn");
+      if (!banner) return;
+      if (alwaysOnMic && liveCallStartMs > 0) {
+        banner.style.display = "inline-flex";
+        if (endBtn) endBtn.style.display = "inline-flex";
+        if (timerEl) timerEl.textContent = formatCallTimerHHMMSS(Date.now() - liveCallStartMs);
+        if (phaseEl) phaseEl.textContent = liveCallPhase || "Listening";
+      } else {
+        banner.style.display = "none";
+        if (endBtn) endBtn.style.display = "none";
+      }
+    }
+
+    function startLiveCallTimerUI(startMs) {
+      if (startMs && startMs > 0) liveCallStartMs = startMs;
+      else if (liveCallStartMs <= 0) liveCallStartMs = Date.now();
+      if (liveCallTimerInterval) clearInterval(liveCallTimerInterval);
+      liveCallTimerInterval = setInterval(updateLiveCallBannerUI, 1000);
+      updateLiveCallBannerUI();
+    }
+
+    function stopLiveCallTimerUI() {
+      if (liveCallTimerInterval) {
+        clearInterval(liveCallTimerInterval);
+        liveCallTimerInterval = null;
+      }
+      liveCallStartMs = 0;
+      liveCallPhase = "Idle";
+      updateLiveCallBannerUI();
+    }
+
+    function endLiveConversationUI() {
+      if (isNativeBridgeLive() && window.AndroidBridge.endLiveVoiceSession) {
+        try { window.AndroidBridge.endLiveVoiceSession(); } catch (e) {}
+      } else if (isNativeBridgeLive() && window.AndroidBridge.stopTalkModeOrb) {
+        try { window.AndroidBridge.stopTalkModeOrb(); } catch (e) {}
+      }
+      stopGeminiMic();
+      stopSpeaking();
+      alwaysOnMic = false;
+      stopLiveCallTimerUI();
+      saveVoicePrefs();
+      syncTalkModeButtons(false);
+      showToast("Conversation ended");
+    }
+
+    function requestMicPermissionUI() {
+      if (isNativeBridgeLive() && window.AndroidBridge.requestMicPermission) {
+        window.AndroidBridge.requestMicPermission();
+        return;
+      }
+      showToast("Grant Microphone permission in browser/device settings.");
+    }
+
     function syncTalkModeButtons(active) {
       if (typeof active === "boolean") alwaysOnMic = active;
       const wBtn = document.getElementById("wake-mode-btn");
@@ -2722,6 +2800,8 @@
       if (bBtn) bBtn.textContent = alwaysOnMic ? "🟢 Stop Talk Mode" : "Start Talk Mode";
       if (wb && alwaysOnMic && wb.textContent === "STANDBY") wb.textContent = "🟢 ACTIVE_SESSION";
       if (wb && !alwaysOnMic) wb.textContent = "STANDBY";
+      if (alwaysOnMic && !liveCallTimerInterval) startLiveCallTimerUI(liveCallStartMs);
+      if (!alwaysOnMic && liveCallTimerInterval) stopLiveCallTimerUI();
     }
 
     function updateVoicePrefButtons() {
@@ -2745,21 +2825,18 @@
       if (isNativeBridgeLive() && window.AndroidBridge.startTalkModeOrb) {
         const currentlyOn = window.AndroidBridge.isTalkModeOrbActive ? !!window.AndroidBridge.isTalkModeOrbActive() : alwaysOnMic;
         if (currentlyOn) {
-          try { window.AndroidBridge.stopTalkModeOrb(); } catch (e) {}
-          alwaysOnMic = false;
-          saveVoicePrefs();
-          syncTalkModeButtons(false);
-          showToast("Talk Mode OFF");
+          endLiveConversationUI();
           return;
         }
         try {
           const res = JSON.parse(window.AndroidBridge.startTalkModeOrb() || "{}");
           alwaysOnMic = !!res.ok;
+          if (alwaysOnMic) { liveCallPhase = "Listening"; startLiveCallTimerUI(Date.now()); }
           saveVoicePrefs();
           syncTalkModeButtons(alwaysOnMic);
-          showToast(res.message || res.error || (res.ok ? "Talk Mode ON!" : "Talk Mode start failed"));
+          showToast(res.message || res.error || (res.ok ? "Live Voice Session ON!" : "Talk Mode start failed"));
           const st = document.getElementById("voice-status");
-          if (st) st.textContent = res.ok ? (res.overlay ? "🟢 Overlay Talk Mode ON — bolo 'open youtube', 'volume badhao'..." : "🟢 In-app Talk Mode ON (Overlay allow karo for all apps)") : (res.error || "Permission needed");
+          if (st) st.textContent = res.ok ? (res.overlay ? "🟢 LIVE VOICE SESSION — bolo 'open youtube', 'volume badhao'..." : "🟢 LIVE VOICE SESSION (call notification active)") : (res.error || "Permission needed");
           setTimeout(() => window.refreshNativeStatus && window.refreshNativeStatus(), 400);
         } catch (e) {
           showToast("Talk Mode error: " + e.message);
@@ -2767,6 +2844,8 @@
         return;
       }
       alwaysOnMic = !alwaysOnMic;
+      if (alwaysOnMic) { liveCallPhase = "Listening"; startLiveCallTimerUI(Date.now()); }
+      else stopLiveCallTimerUI();
       saveVoicePrefs();
       syncTalkModeButtons(alwaysOnMic);
       if (alwaysOnMic) {
@@ -2780,18 +2859,30 @@
 
     function toggleAlwaysOnMic() { return toggleTalkMode(); }
 
+    function classifyWebVoiceGender(name) {
+      const n = String(name || "").toLowerCase();
+      // Check female BEFORE male with word boundaries so "female" NEVER matches "male"!
+      if (/(^|[^a-z])female([^a-z]|$)|#female|hi-in-x-hia|hi-in-wavenet-[ade]\b|hi-in-standard-[ade]\b|hi-in-neural2-[ad]\b|en-in-wavenet-[ad]\b|en-in-standard-[ad]\b|en-in-neural2-[ad]\b|en-us-x-sfg|aditi|heera|lekha|swara|neerja|kavya|zira|samantha|veena|kajal|ananya|google हिन्दी/.test(n)) {
+        return "female";
+      }
+      if (/(^|[^a-z])male([^a-z]|$)|#male|hi-in-x-hi[de]|hi-in-wavenet-[bc]\b|hi-in-standard-[bc]\b|hi-in-neural2-[bc]\b|en-in-x-en[de]|en-in-wavenet-[bc]\b|en-in-standard-[bc]\b|en-in-neural2-[bc]\b|en-gb-x-gb[bd]|en-au-x-au[bd]|en-us-x-(iol|iom|tpd)|ravi|prabhat|madhur|david|mark|rishi|aman|aarav|kabir/.test(n)) {
+        return "male";
+      }
+      return "unknown";
+    }
+
     function pickBestVoice() {
       if (!window.speechSynthesis) return null;
       const voices = window.speechSynthesis.getVoices() || [];
       if (!voices.length) return null;
       const hiOrEn = voices.filter(v => /hi|en-IN|en/i.test(v.lang));
       const pool = hiOrEn.length ? hiOrEn : voices;
-      const maleHints = /male|ravi|prabhat|madhur|david|mark|google uk english male|indian english male/i;
-      const femaleHints = /female|aditi|heera|lekha|swara|zira|samantha|google uk english female|google हिन्दी/i;
-      if (voiceGender === "male") {
-        return pool.find(v => maleHints.test(v.name)) || pool[0];
-      }
-      return pool.find(v => femaleHints.test(v.name)) || pool[pool.length - 1];
+      const want = voiceGender === "female" ? "female" : "male";
+      const exact = pool.filter(v => classifyWebVoiceGender(v.name) === want);
+      if (exact.length) return exact.find(v => /hi-in/i.test(v.lang)) || exact.find(v => /en-in/i.test(v.lang)) || exact[0];
+      const neutral = pool.filter(v => classifyWebVoiceGender(v.name) === "unknown");
+      if (neutral.length) return neutral[0];
+      return pool[0];
     }
 
     window.onNativeVoiceEvent = function(ev) {
@@ -2956,7 +3047,18 @@
       nativeMuted = !!st.muted;
       nativePlaybackState = st.playbackState || "idle";
       isSpeakingNow = !!st.speaking;
+      if (st.sessionPhase) liveCallPhase = st.speaking ? "Speaking" : st.sessionPhase;
+      if (typeof st.sessionStartMs === "number" && st.sessionStartMs > 0) {
+        if (!liveCallTimerInterval || liveCallStartMs !== st.sessionStartMs) {
+          startLiveCallTimerUI(st.sessionStartMs);
+        }
+      }
+      if (st.gender && (st.gender === "male" || st.gender === "female") && st.gender !== voiceGender) {
+        voiceGender = st.gender;
+        updateVoicePrefButtons();
+      }
       syncPlaybackButtonsUI();
+      updateLiveCallBannerUI();
       if (st.volumeZero && nativePlaybackState === "playing" && (Date.now() - _lastVolWarnMs > 10000)) {
         _lastVolWarnMs = Date.now();
         showToast("🔇 Phone media volume is 0 — raise volume to hear Talim AI!");
@@ -3626,13 +3728,40 @@
           const vcOn = !!(s.voice_control_enabled || (window.AndroidBridge.isTalkModeOrbActive && window.AndroidBridge.isTalkModeOrbActive()));
           const lastSt = s.last_action_status || "Idle";
           const lastErr = s.last_error || "";
+          const shotErr = s.last_screenshot_error || "";
+          const connNote = (!svcLive && svcInSet && s.accessibility_connection_note) ? s.accessibility_connection_note : "";
           const volInfo = (typeof s.media_volume === "number" && s.media_volume >= 0) ? ` · Vol ${s.media_volume}/${s.media_max_volume}` : "";
           const torchInfo = s.torch_available ? ` · Torch ${s.torch_on ? "ON" : "OFF"}` : "";
           fgEl.innerHTML = `<div>Foreground: <b>${esc(pkg)}</b> · Service: ${svcLabel} · Talk: ${vcOn ? "ON" : "OFF"}${volInfo}${torchInfo}</div>`
             + `<div>Last Action: ${esc(lastSt)}</div>`
-            + (lastErr ? `<div style="color:#fda4af;margin-top:2px;">Error: ${esc(lastErr)}</div>` : "");
+            + (connNote ? `<div style="color:#fde68a;margin-top:2px;">${esc(connNote)}</div>` : "")
+            + (shotErr ? `<div style="color:#fda4af;margin-top:2px;">Screenshot: ${esc(shotErr)}</div>` : "")
+            + (lastErr && lastErr !== shotErr ? `<div style="color:#fda4af;margin-top:2px;">Error: ${esc(lastErr)}</div>` : "");
           const accBtn = document.getElementById("diag-acc-btn");
           if (accBtn) accBtn.style.display = svcLive ? "none" : "block";
+        }
+        if (typeof s.voice_session_start_ms === "number" && s.voice_session_start_ms > 0) {
+          liveCallPhase = s.voice_session_phase || liveCallPhase;
+          if (!liveCallTimerInterval || liveCallStartMs !== s.voice_session_start_ms) {
+            startLiveCallTimerUI(s.voice_session_start_ms);
+          }
+        }
+        const micBanner = document.getElementById("mic-perm-banner");
+        const micMsgEl = document.getElementById("mic-perm-msg");
+        if (micBanner) {
+          if (window.AndroidBridge.getMicPermissionStatusJson) {
+            try {
+              const mi = JSON.parse(window.AndroidBridge.getMicPermissionStatusJson());
+              if (!mi.granted || !mi.speechRecognizerAvailable) {
+                micBanner.style.display = "block";
+                if (micMsgEl) micMsgEl.textContent = mi.message || "Microphone permission required.";
+              } else {
+                micBanner.style.display = "none";
+              }
+            } catch (e) {}
+          } else {
+            micBanner.style.display = s.microphone === false ? "block" : "none";
+          }
         }
         if (window.AndroidBridge.getFirebaseAuthStatusJson) {
           try { updateFirebaseAuthUI(JSON.parse(window.AndroidBridge.getFirebaseAuthStatusJson())); } catch (e) {}
@@ -3687,9 +3816,13 @@
       if (box) {
         box.style.display = "block";
         if (res.ok) {
-          box.innerHTML = `<div style="font-weight:600;margin-bottom:4px;">📱 ${esc(res.package || "Screen")} · ${res.latencyMs || 0}ms${res.usedVision ? " · Vision" : ""}</div><div>${esc(res.text)}</div>`;
+          const shotNote = (!res.usedVision && res.screenshotError)
+            ? `<div style="font-size:10.5px;color:#fde68a;margin-top:4px;">⚠️ Screenshot skipped: ${esc(res.screenshotError)}</div>`
+            : "";
+          box.innerHTML = `<div style="font-weight:600;margin-bottom:4px;">📱 ${esc(res.package || "Screen")} · ${res.latencyMs || 0}ms${res.usedVision ? " · Vision" : ""}</div><div>${esc(res.text)}</div>${shotNote}`;
         } else {
-          box.innerHTML = `⚠️ ${esc(res.error || "Could not read screen")}`;
+          box.innerHTML = `⚠️ ${esc(res.error || "Could not read screen")}`
+            + (res.screenshotError ? `<div style="font-size:10.5px;color:#fda4af;margin-top:4px;">Screenshot: ${esc(res.screenshotError)}</div>` : "");
         }
       }
       if (window._speakNextScreenSummary) {

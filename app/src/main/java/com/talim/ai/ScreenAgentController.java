@@ -293,6 +293,7 @@ public class ScreenAgentController {
 
         worker = new Thread(() -> {
             List<String> stepHistory = new ArrayList<>();
+            boolean prevStepFailed = false;
             try {
                 for (int step = 1; step <= MAX_STEPS && running.get(); step++) {
                     TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
@@ -302,15 +303,18 @@ public class ScreenAgentController {
                     }
 
                     TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
-                    if (snap.sensitive && step > 1) {
-                        drive.appendOrbLog("[Agent Guard] Paused on " + snap.packageName + ": " + snap.sensitiveReason, "agent");
-                        finish(callback, false, "Safety guard paused: " + snap.sensitiveReason + ". Please complete manually.");
-                        return;
-                    }
-
                     String jpeg = null;
-                    if ((useVision || snap.elements.size() < 4) && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true)) {
+                    boolean shouldCaptureVision = prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true)
+                            && ((useVision && (step == 1 || snap.elements.size() < 6 || prevStepFailed))
+                                || (!useVision && snap.elements.size() < 4));
+                    if (shouldCaptureVision) {
                         jpeg = acc.captureScreenshotBase64(720, 62);
+                        if (jpeg == null && callback != null) {
+                            String shotErr = TalimAccessibilityService.getLastScreenshotError();
+                            if (!shotErr.isEmpty()) {
+                                callback.onStep(step, "screenshot_skip", "Vision skipped: " + shotErr, 0L);
+                            }
+                        }
                     }
 
                     GeminiClient.GeminiReply reply = gemini.decideScreenAction(goal, snap, jpeg, stepHistory);
@@ -324,12 +328,16 @@ public class ScreenAgentController {
                     }
 
                     JSONObject cmd = parseJsonLoose(reply.text);
-                    if (cmd == null) {
-                        finish(callback, false, "AI action samajh nahi aaya: " + reply.text);
+                    if (cmd == null || !cmd.has("action")) {
+                        finish(callback, false, "AI action JSON incomplete/invalid — skipped for safety: " + reply.text);
                         return;
                     }
 
-                    String action = cmd.optString("action", "wait").trim().toLowerCase(Locale.ROOT);
+                    String action = cmd.optString("action", "").trim().toLowerCase(Locale.ROOT);
+                    if (!isValidActionName(action)) {
+                        finish(callback, false, "AI returned unknown action '" + action + "' — aborted safely.");
+                        return;
+                    }
                     String thought = cmd.optString("thought", "").trim();
                     String statusReply = cmd.optString("reply", thought).trim();
                     String textArg = cmd.optString("text", "");
@@ -351,7 +359,7 @@ public class ScreenAgentController {
                         return;
                     }
 
-                    if (snap.sensitive && !action.equals("open_app") && !action.equals("home") && !action.equals("back")) {
+                    if (snap.sensitive && !isSafeOnSensitiveScreen(action)) {
                         drive.appendOrbLog("[Agent Guard] Paused on " + snap.packageName + ": " + snap.sensitiveReason, "agent");
                         finish(callback, false, "Safety guard paused: " + snap.sensitiveReason + ". Please complete manually.");
                         return;
@@ -363,6 +371,7 @@ public class ScreenAgentController {
                         finish(callback, false, outcome.substring(6).trim());
                         return;
                     }
+                    prevStepFailed = outcome.startsWith("FAIL:");
 
                     if (callback != null) callback.onStep(step, action, stepNote + " [" + outcome + "]", reply.latencyMs);
                     drive.appendOrbLog("[Agent] " + action + " -> " + outcome, "agent");
@@ -382,6 +391,60 @@ public class ScreenAgentController {
             }
         }, "TalimScreenAgent");
         worker.start();
+    }
+
+    public static boolean isValidActionName(String action) {
+        if (action == null || action.isEmpty()) return false;
+        switch (action) {
+            case "tap_node":
+            case "long_click_node":
+            case "tap_text":
+            case "long_click_text":
+            case "tap_xy":
+            case "type_node":
+            case "type_text":
+            case "swipe":
+            case "scroll_down":
+            case "scroll_up":
+            case "scroll_left":
+            case "scroll_right":
+            case "open_app":
+            case "back":
+            case "home":
+            case "recents":
+            case "notifications":
+            case "quick_settings":
+            case "screenshot":
+            case "lock":
+            case "enter":
+            case "wait":
+            case "done":
+            case "ask_user":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static boolean isSafeOnSensitiveScreen(String action) {
+        switch (action) {
+            case "open_app":
+            case "home":
+            case "back":
+            case "recents":
+            case "notifications":
+            case "quick_settings":
+            case "screenshot":
+            case "lock":
+            case "scroll_down":
+            case "scroll_up":
+            case "scroll_left":
+            case "scroll_right":
+            case "wait":
+                return true;
+            default:
+                return false;
+        }
     }
 
     private String executeStepDetailed(
@@ -433,6 +496,9 @@ public class ScreenAgentController {
             case "home":
             case "recents":
             case "notifications":
+            case "quick_settings":
+            case "screenshot":
+            case "lock":
                 r = acc.performGlobalDetailed(action);
                 return (r.ok ? "OK:" : "FAIL:") + r.reason;
             case "enter":
@@ -447,6 +513,9 @@ public class ScreenAgentController {
     private JSONObject parseJsonLoose(String raw) {
         if (raw == null) return null;
         String s = raw.trim();
+        if (s.startsWith("```")) {
+            s = s.replaceFirst("^```(?:json)?\\s*", "").replaceFirst("\\s*```$", "").trim();
+        }
         try { return new JSONObject(s); } catch (Exception ignored) {}
         int start = s.indexOf('{');
         int end = s.lastIndexOf('}');

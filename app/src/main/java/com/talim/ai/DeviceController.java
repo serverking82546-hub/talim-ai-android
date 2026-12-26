@@ -883,12 +883,23 @@ public class DeviceController {
             int mediaVol = am != null ? am.getStreamVolume(AudioManager.STREAM_MUSIC) : -1;
             int mediaMax = am != null ? am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) : -1;
 
+            boolean micGranted = hasPermission(Manifest.permission.RECORD_AUDIO);
+            boolean micAvailable = context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
+                    || android.speech.SpeechRecognizer.isRecognitionAvailable(context);
+            boolean srAvailable = android.speech.SpeechRecognizer.isRecognitionAvailable(context);
+            String connNote = TalimAccessibilityService.getConnectionDiagnostic(accSettings);
+            String lastShotErr = TalimAccessibilityService.getLastScreenshotError();
+
             j.put("overlay", isOverlayGranted());
             j.put("accessibility", accLive);
             j.put("service_connected", accLive);
             j.put("accessibility_enabled", accSettings);
             j.put("accessibility_connected", accLive);
-            j.put("microphone", hasPermission(Manifest.permission.RECORD_AUDIO));
+            j.put("accessibility_connection_note", connNote);
+            j.put("microphone", micGranted);
+            j.put("mic_granted", micGranted);
+            j.put("mic_available", micAvailable);
+            j.put("speech_recognizer_available", srAvailable);
             j.put("camera", hasPermission(Manifest.permission.CAMERA));
             j.put("notifications", isNotificationsGranted());
             j.put("dnd_policy_granted", isDndPolicyGranted());
@@ -901,9 +912,12 @@ public class DeviceController {
             j.put("alarms", isExactAlarmGranted());
             j.put("orb_running", FloatingOrbService.isRunning());
             j.put("voice_control_enabled", FloatingOrbService.isTalkModeActive());
+            j.put("voice_session_start_ms", FloatingOrbService.getSessionStartMs());
+            j.put("voice_session_phase", FloatingOrbService.getCurrentSessionPhase());
             j.put("foreground_package", TalimAccessibilityService.getCurrentForegroundPackage());
             j.put("last_action_status", lastStatus);
             j.put("last_error", lastErr);
+            j.put("last_screenshot_error", lastShotErr);
             j.put("last_action_ms", Math.max(accMs, devMs));
             j.put("torch_on", torchOn);
             j.put("torch_available", context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH));

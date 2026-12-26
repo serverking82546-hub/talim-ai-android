@@ -156,6 +156,10 @@ public class DiagnosticEngine {
                 addIssue(issues, "Microphone", "MIC_OFF", "Missing",
                         "Microphone permission OFF — voice commands & Talim wake-word ke liye allow karo.",
                         "error", "request_mic", "Allow");
+            } else if (!perms.optBoolean("mic_available", true) || !perms.optBoolean("speech_recognizer_available", true)) {
+                addIssue(issues, "Microphone", "MIC_UNAVAILABLE", "Unavailable",
+                        "Device microphone ya Speech Recognition service available nahi hai.",
+                        "warning", "open_app_settings", "Check App");
             }
             if (!camOk) {
                 addIssue(issues, "Camera Vision", "CAMERA_OFF", "Missing",
@@ -175,11 +179,11 @@ public class DiagnosticEngine {
             boolean accInSettings = perms.optBoolean("accessibility_enabled", false);
             boolean accLive = perms.optBoolean("accessibility_connected", false);
             if (!accLive) {
+                String connNote = perms.optString("accessibility_connection_note",
+                        TalimAccessibilityService.getConnectionDiagnostic(accInSettings));
                 addIssue(issues, "Screen Control", accInSettings ? "ACCESSIBILITY_UNBOUND" : "ACCESSIBILITY_OFF",
                         accInSettings ? "Disconnected" : "OFF",
-                        accInSettings
-                                ? "Accessibility Settings me ON hai, par live service connected nahi hai (OFF/ON toggle ya Restricted Settings allow karo)."
-                                : "Accessibility Service OFF — screen reading & control ke liye ON karo.",
+                        connNote,
                         "error", "open_accessibility", "Open Settings");
             } else {
                 JSONObject ctrl = screenCaps.optJSONObject("control");

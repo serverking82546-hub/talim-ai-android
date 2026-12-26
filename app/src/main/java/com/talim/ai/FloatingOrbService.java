@@ -8,6 +8,8 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
@@ -30,21 +32,24 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 /**
- * Draggable Floating Talim AI Orb overlay & continuous cross-app Talk Mode service:
+ * Draggable Floating Talim AI Orb overlay & continuous cross-app Live Voice Session service:
  * - Uses bundled ic_talim_logo drawable (NO "T" monogram circle).
- * - Promotes to FOREGROUND_SERVICE_TYPE_MICROPHONE on Android 14/15 (when RECORD_AUDIO granted)
- *   so hands-free listening keeps working on top of YouTube, WhatsApp, Chrome, and Home screen!
- * - Color-coded live status ring:
- *     Green (#22C55E)  = Talk Mode ACTIVE & listening for commands
- *     Blue  (#38BDF8)  = Speaking reply aloud
- *     Amber (#F59E0B)  = Standby (say "Talim" to wake back up)
- *     Accent           = Idle (Talk Mode OFF)
- * - Syncs Mute/Pause/Stop controls with WebView via VoiceController bus.
+ * - Executes voice/screen-control commands on a dedicated background ExecutorService (never Main UI Thread).
+ * - Displays a persistent phone-call-style Android notification (CHANNEL_LIVE_CALL) with
+ *   LIVE VOICE SESSION status, continuously updating HH:MM:SS duration timer, active phase
+ *   (Listening / Processing / Speaking), Mute/Unmute, and End Conversation action.
+ * - Promotes to FOREGROUND_SERVICE_TYPE_MICROPHONE on Android 14/15 (when RECORD_AUDIO granted).
+ * - Syncs Mute/Pause/Stop/Gender with WebView via VoiceController bus.
  */
 public class FloatingOrbService extends Service {
     public static final String ACTION_START_TALK_MODE = "com.talim.ai.orb.START_TALK_MODE";
     public static final String ACTION_STOP_TALK_MODE = "com.talim.ai.orb.STOP_TALK_MODE";
+    public static final String ACTION_END_CONVERSATION = "com.talim.ai.orb.END_CONVERSATION";
     public static final String ACTION_TOGGLE_TALK_MODE = "com.talim.ai.orb.TOGGLE_TALK_MODE";
     public static final String ACTION_TOGGLE_MUTE = "com.talim.ai.orb.TOGGLE_MUTE";
     public static final String ACTION_TOGGLE_PAUSE = "com.talim.ai.orb.TOGGLE_PAUSE";
@@ -55,6 +60,8 @@ public class FloatingOrbService extends Service {
     private static final int NOTIF_ID = 4201;
     private static volatile boolean running = false;
     private static volatile boolean talkModeActive = false;
+    private static volatile long sessionStartMs = 0L;
+    private static volatile String currentSessionPhase = "Idle";
 
     private WindowManager wm;
     private LinearLayout rootPanel;
@@ -65,7 +72,14 @@ public class FloatingOrbService extends Service {
     private TextView statusPill;
     private WindowManager.LayoutParams params;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService commandExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "TalimOrbCommand");
+        t.setDaemon(true);
+        return t;
+    });
     private Runnable hidePillRunnable;
+    private Runnable callTimerRunnable;
+    private Bitmap appLargeIcon;
 
     private SecurePrefs prefs;
     private GeminiClient gemini;
@@ -83,6 +97,16 @@ public class FloatingOrbService extends Service {
 
     public static boolean isRunning() { return running; }
     public static boolean isTalkModeActive() { return running && talkModeActive; }
+    public static long getSessionStartMs() { return isTalkModeActive() ? sessionStartMs : 0L; }
+    public static String getCurrentSessionPhase() { return isTalkModeActive() ? currentSessionPhase : "Idle"; }
+
+    public static String formatCallDuration(long elapsedMs) {
+        long totalSec = Math.max(0L, elapsedMs / 1000L);
+        long hrs = totalSec / 3600L;
+        long mins = (totalSec % 3600L) / 60L;
+        long secs = totalSec % 60L;
+        return String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs);
+    }
 
     @Override
     public void onCreate() {
@@ -95,8 +119,15 @@ public class FloatingOrbService extends Service {
         cameraVision = new CameraVisionController(this);
         drive = new DriveBackupManager(this, prefs);
         agent = new ScreenAgentController(gemini, device, prefs, drive);
+        try {
+            appLargeIcon = BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher);
+        } catch (Throwable ignored) {}
 
         voice.setPlaybackStateListener(state -> mainHandler.post(() -> {
+            if (state != null) {
+                String ph = state.optString("sessionPhase", "");
+                if (!ph.isEmpty()) currentSessionPhase = ph;
+            }
             updateNotification(state);
             updateOrbStateRing();
         }));
@@ -104,33 +135,54 @@ public class FloatingOrbService extends Service {
         voice.setSessionCommandListener(new VoiceController.SessionCommandListener() {
             @Override public void onWakeStateChanged(String sessionState, boolean wakeEnabled) {
                 talkModeActive = wakeEnabled;
+                if (!wakeEnabled) {
+                    sessionStartMs = 0L;
+                    currentSessionPhase = "Idle";
+                    mainHandler.post(() -> stopCallTimer());
+                } else if (sessionStartMs <= 0L) {
+                    sessionStartMs = System.currentTimeMillis();
+                    mainHandler.post(() -> startCallTimer());
+                }
                 mainHandler.post(() -> {
                     updateTalkChipUI();
                     updateOrbStateRing();
                     updateNotification(voice.getVoiceStatusJson());
                 });
             }
-            @Override public void onCommandReady(String commandText, boolean fromWakeInline) {
-                mainHandler.post(() -> {
-                    showStatus("Heard: " + commandText, 4000L);
-                    handleVoiceIntent(commandText);
-                });
-            }
-            @Override public void onDismissed() {
+            @Override public void onSessionPhaseChanged(String phase, String detail) {
+                currentSessionPhase = (phase == null || phase.isEmpty()) ? "Idle" : phase;
                 mainHandler.post(() -> {
                     updateOrbStateRing();
+                    updateNotification(voice.getVoiceStatusJson());
+                });
+            }
+            @Override public void onPartialText(String partialText) {
+                showStatus("… " + partialText, 2200L);
+            }
+            @Override public void onCommandReady(String commandText, boolean fromWakeInline) {
+                currentSessionPhase = "Processing";
+                mainHandler.post(() -> {
+                    updateOrbStateRing();
+                    updateNotification(voice.getVoiceStatusJson());
+                    showStatus("Heard: " + commandText, 4000L);
+                });
+                commandExecutor.execute(() -> handleVoiceIntent(commandText));
+            }
+            @Override public void onDismissed() {
+                currentSessionPhase = "Standby";
+                mainHandler.post(() -> {
+                    updateOrbStateRing();
+                    updateNotification(voice.getVoiceStatusJson());
                     showStatus("Standby — 'Talim' bol kar bulao", 4500L);
                 });
             }
         });
 
         startAsForeground(voice.getVoiceStatusJson());
-        if (!Settings.canDrawOverlays(this)) {
-            stopSelf();
-            return;
-        }
         running = true;
-        buildOverlay();
+        if (Settings.canDrawOverlays(this)) {
+            buildOverlay();
+        }
         gemini.warmUpAsync();
     }
 
@@ -142,10 +194,12 @@ public class FloatingOrbService extends Service {
                     enableTalkMode(true);
                     break;
                 case ACTION_STOP_TALK_MODE:
-                    enableTalkMode(false);
+                case ACTION_END_CONVERSATION:
+                    endConversationAndRelease();
                     break;
                 case ACTION_TOGGLE_TALK_MODE:
-                    enableTalkMode(!talkModeActive);
+                    if (talkModeActive) endConversationAndRelease();
+                    else enableTalkMode(true);
                     break;
                 case ACTION_TOGGLE_MUTE:
                     voice.setMuted(!voice.isMuted());
@@ -171,31 +225,71 @@ public class FloatingOrbService extends Service {
         return START_STICKY;
     }
 
+    private void startCallTimer() {
+        stopCallTimer();
+        callTimerRunnable = new Runnable() {
+            @Override public void run() {
+                if (!talkModeActive) return;
+                updateNotification(voice != null ? voice.getVoiceStatusJson() : null);
+                mainHandler.postDelayed(this, 1000L);
+            }
+        };
+        mainHandler.postDelayed(callTimerRunnable, 1000L);
+    }
+
+    private void stopCallTimer() {
+        if (callTimerRunnable != null) {
+            mainHandler.removeCallbacks(callTimerRunnable);
+            callTimerRunnable = null;
+        }
+    }
+
+    private void endConversationAndRelease() {
+        talkModeActive = false;
+        sessionStartMs = 0L;
+        currentSessionPhase = "Idle";
+        stopCallTimer();
+        if (agent != null) agent.stop();
+        if (voice != null) voice.endLiveSession();
+        updateTalkChipUI();
+        updateOrbStateRing();
+        startAsForeground(voice != null ? voice.getVoiceStatusJson() : null);
+        showStatus("Conversation ended", 2500L);
+        // If no overlay permission exists, stop the service completely once live session ends
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf();
+        }
+    }
+
     private void enableTalkMode(boolean enable) {
         if (enable) {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 talkModeActive = false;
+                sessionStartMs = 0L;
+                currentSessionPhase = "Permission Needed";
+                stopCallTimer();
                 showStatus("Microphone permission allow karo!", 6500L);
                 voice.speak("Talk mode ke liye microphone permission allow karo.");
                 updateTalkChipUI();
                 updateOrbStateRing();
+                updateNotification(voice.getVoiceStatusJson());
                 return;
             }
-            // Promote foreground service to include MICROPHONE type on Android 14/15 so cross-app listening works!
+            if (talkModeActive && voice.isWakeModeEnabled()) {
+                return; // Prevent duplicate mic sessions
+            }
             talkModeActive = true;
+            sessionStartMs = System.currentTimeMillis();
+            currentSessionPhase = "Listening";
             startAsForeground(voice.getVoiceStatusJson());
-            voice.setWakeModeEnabled(true, true); // Starts directly in ACTIVE_SESSION — zero "Talim" prefix needed!
+            voice.setWakeModeEnabled(true, true); // Directly enters ACTIVE_SESSION — hands-free continuous listening!
+            startCallTimer();
             updateTalkChipUI();
             updateOrbStateRing();
-            showStatus("🎙️ Talk Mode ON — bolo 'open youtube', 'volume badhao'...", 5500L);
+            showStatus("🎙️ LIVE VOICE SESSION — bolo 'open youtube', 'volume badhao'...", 5500L);
             voice.speak("Talk mode on hai. Boliye kya karna hai.");
         } else {
-            talkModeActive = false;
-            voice.setWakeModeEnabled(false, false);
-            updateTalkChipUI();
-            updateOrbStateRing();
-            updateNotification(voice.getVoiceStatusJson());
-            showStatus("Talk Mode OFF", 2500L);
+            endConversationAndRelease();
         }
     }
 
@@ -204,31 +298,63 @@ public class FloatingOrbService extends Service {
         String pb = voiceState != null ? voiceState.optString("playbackState", "idle") : "idle";
         boolean volZero = voiceState != null && voiceState.optBoolean("volumeZero", false);
 
-        Intent openIntent = new Intent(this, MainActivity.class);
+        Intent openIntent = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent openPi = PendingIntent.getActivity(
                 this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
-        PendingIntent talkPi = serviceActionPi(ACTION_TOGGLE_TALK_MODE, 4);
         PendingIntent mutePi = serviceActionPi(ACTION_TOGGLE_MUTE, 1);
-        PendingIntent stopPi = serviceActionPi(ACTION_STOP_PLAYBACK, 3);
 
+        if (talkModeActive) {
+            long start = sessionStartMs > 0L ? sessionStartMs : System.currentTimeMillis();
+            String durationStr = formatCallDuration(System.currentTimeMillis() - start);
+            String micStatus = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    ? "Mic Active" : "Mic Revoked";
+            String phaseText = muted ? "Muted"
+                    : ("playing".equals(pb) ? (volZero ? "Speaking (vol 0!)" : "Speaking")
+                    : ("Processing".equalsIgnoreCase(currentSessionPhase) ? "Processing…"
+                    : ("Paused".equalsIgnoreCase(currentSessionPhase) ? "Paused (call/focus)"
+                    : (VoiceController.SESSION_ACTIVE.equals(voice.getSessionState()) ? "Listening" : "Standby ('Talim')"))));
+
+            PendingIntent endPi = serviceActionPi(ACTION_END_CONVERSATION, 5);
+            Notification.Builder b = new Notification.Builder(this, TalimApp.CHANNEL_LIVE_CALL)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("Talim AI · LIVE VOICE SESSION")
+                    .setContentText(durationStr + " · " + phaseText + " · " + micStatus)
+                    .setSubText("LIVE")
+                    .setWhen(start)
+                    .setShowWhen(true)
+                    .setUsesChronometer(true)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setCategory(Notification.CATEGORY_CALL)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setContentIntent(openPi)
+                    .addAction(new Notification.Action.Builder(null, muted ? "Unmute" : "Mute", mutePi).build())
+                    .addAction(new Notification.Action.Builder(null, "End Conversation", endPi).build());
+            if (appLargeIcon != null) b.setLargeIcon(appLargeIcon);
+            return b.build();
+        }
+
+        PendingIntent talkPi = serviceActionPi(ACTION_TOGGLE_TALK_MODE, 4);
+        PendingIntent stopPi = serviceActionPi(ACTION_STOP_PLAYBACK, 3);
         String subtitle = "muted".equals(pb) ? "Muted — tap Unmute to speak"
                 : ("paused".equals(pb) ? "Speech paused"
                 : ("playing".equals(pb) ? (volZero ? "Speaking (volume is 0!)" : "Speaking (" + voiceState.optString("activeSource", "tts") + ")")
-                : (talkModeActive
-                    ? (VoiceController.SESSION_ACTIVE.equals(voice.getSessionState()) ? "Talk Mode ON — listening hands-free..." : "Standby — say 'Talim' to wake")
-                    : "Floating orb ready — tap Talk for hands-free mode")));
+                : "Floating orb ready — tap Talk for live voice session"));
 
-        return new Notification.Builder(this, TalimApp.CHANNEL_ORB)
+        Notification.Builder b = new Notification.Builder(this, TalimApp.CHANNEL_ORB)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(talkModeActive ? "Talim AI Talk Mode ON" : "Talim AI Active")
+                .setContentTitle("Talim AI Active")
                 .setContentText(subtitle)
                 .setContentIntent(openPi)
                 .setOngoing(true)
-                .addAction(new Notification.Action.Builder(null, talkModeActive ? "Talk OFF" : "Talk ON", talkPi).build())
+                .setOnlyAlertOnce(true)
+                .addAction(new Notification.Action.Builder(null, "Talk ON", talkPi).build())
                 .addAction(new Notification.Action.Builder(null, muted ? "Unmute" : "Mute", mutePi).build())
-                .addAction(new Notification.Action.Builder(null, "Stop", stopPi).build())
-                .build();
+                .addAction(new Notification.Action.Builder(null, "Stop", stopPi).build());
+        if (appLargeIcon != null) b.setLargeIcon(appLargeIcon);
+        return b.build();
     }
 
     private PendingIntent serviceActionPi(String action, int reqCode) {
@@ -242,7 +368,7 @@ public class FloatingOrbService extends Service {
         Notification notif = buildNotification(voiceState);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             int fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            if (talkModeActive && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 fgsType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
             }
             try {
@@ -283,6 +409,8 @@ public class FloatingOrbService extends Service {
         int ringColor;
         if (voice != null && voice.isSpeaking()) {
             ringColor = Color.parseColor("#38BDF8"); // Blue = speaking reply
+        } else if (talkModeActive && "Processing".equalsIgnoreCase(currentSessionPhase)) {
+            ringColor = Color.parseColor("#A855F7"); // Purple = processing command
         } else if (talkModeActive && voice != null && VoiceController.SESSION_ACTIVE.equals(voice.getSessionState())) {
             ringColor = Color.parseColor("#22C55E"); // Green = live hands-free Talk Mode listening!
         } else if (talkModeActive) {
@@ -470,7 +598,7 @@ public class FloatingOrbService extends Service {
 
     private void toggleBar(boolean show) {
         expanded = show;
-        actionBar.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (actionBar != null) actionBar.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
     private void showStatus(String msg) {
@@ -520,14 +648,14 @@ public class FloatingOrbService extends Service {
         String q = text.toLowerCase();
         drive.appendOrbLog(text, "orb");
 
-        if (q.matches(".*(talk\\s+mode\\s+(off|band|stop)|mic\\s+band\\s+karo|stop\\s+listening).*")) {
-            enableTalkMode(false);
+        if (q.matches(".*(talk\\s+mode\\s+(off|band|stop)|mic\\s+band\\s+karo|stop\\s+listening|end\\s+conversation).*")) {
+            mainHandler.post(this::endConversationAndRelease);
             voice.speak("Talk mode band kar diya.");
             return;
         }
         if (VoiceController.isDismissCommand(text)) {
             voice.forceExitActiveSession();
-            updateOrbStateRing();
+            mainHandler.post(this::updateOrbStateRing);
             showStatus("Standby — 'Talim' bol kar bulao.", 4500L);
             voice.speak("Theek hai, zaroorat ho to Talim bol kar bula lena.");
             return;
@@ -637,7 +765,11 @@ public class FloatingOrbService extends Service {
     public void onDestroy() {
         running = false;
         talkModeActive = false;
+        sessionStartMs = 0L;
+        currentSessionPhase = "Idle";
+        stopCallTimer();
         if (hidePillRunnable != null) mainHandler.removeCallbacks(hidePillRunnable);
+        commandExecutor.shutdownNow();
         if (agent != null) agent.stop();
         if (voice != null) voice.release();
         if (wm != null && rootPanel != null) {

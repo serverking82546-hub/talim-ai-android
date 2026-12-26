@@ -7,10 +7,10 @@ const vm = require("node:vm");
 const root = path.join(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 
-test("AndroidManifest configures v1.7.1, Firebase auth callback, and Talk Mode FGS microphone", () => {
+test("AndroidManifest configures v1.7.2, Firebase auth callback, and Talk Mode FGS microphone", () => {
   const manifest = read("app/src/main/AndroidManifest.xml");
-  assert.match(manifest, /android:versionCode="11"/);
-  assert.match(manifest, /android:versionName="1\.7\.1"/);
+  assert.match(manifest, /android:versionCode="12"/);
+  assert.match(manifest, /android:versionName="1\.7\.2"/);
   assert.match(manifest, /android:name="android\.permission\.FOREGROUND_SERVICE_MICROPHONE"/);
   assert.match(manifest, /android:name="android\.permission\.WRITE_SETTINGS"/);
   assert.match(manifest, /android:foregroundServiceType="specialUse\|microphone"/);
