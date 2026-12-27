@@ -61,7 +61,7 @@ public class KeyCheck {
 
 test("v1.7.3 Offline Core: OfflineCommandBrain seeds filesDir/core/offline_commands.json and handles 24 Settings, search macros, info queries & offline screen summary", () => {
   const brain = read("app/src/main/java/com/talim/ai/OfflineCommandBrain.java");
-  assert.match(brain, /public static final int CORE_VERSION = 173;/);
+  assert.match(brain, /public static final int CORE_VERSION = 174;/);
   assert.match(brain, /offline_commands\.json/);
   assert.match(brain, /Settings\.ACTION_WIFI_SETTINGS/);
   assert.match(brain, /Settings\.ACTION_BLUETOOTH_SETTINGS/);

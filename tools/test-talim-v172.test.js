@@ -161,7 +161,7 @@ test("Microphone permission management, CI artifact name Talim-AI-v1.7.2, and si
   assert.match(act, /permanentlyDenied/);
 
   const wf = read(".github/workflows/build-apk.yml");
-  assert.match(wf, /name:\s*Talim-AI-v1\.7\.3/);
+  assert.match(wf, /name:\s*Talim-AI-v1\.7\.4/);
   assert.match(wf, /KEYSTORE_BASE64/);
   assert.match(wf, /GOOGLE_OAUTH_CLIENT_ID/);
   assert.match(wf, /SHA-1/);

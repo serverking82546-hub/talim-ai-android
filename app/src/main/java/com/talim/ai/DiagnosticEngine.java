@@ -240,8 +240,8 @@ public class DiagnosticEngine {
             }
             if (!perms.optBoolean("battery", false)) {
                 addIssue(issues, "Battery", "BATTERY_OPT", "Restricted",
-                        "Battery optimization ON — background me Floating Orb band ho sakta hai.",
-                        "info", "open_battery", "Unrestrict");
+                        "Battery optimization ON — ColorOS 17 / Realme UI background me Floating Orb aur Accessibility band kar sakta hai.",
+                        "warning", "open_oem_battery", "Unrestrict");
             }
 
             // 5. TTS Engine + Dual Indian Male & Female Voice Packs

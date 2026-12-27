@@ -24,6 +24,7 @@ public class ScreenAgentController {
         void onFinished(boolean success, String summary);
     }
 
+    private static final AtomicBoolean GLOBAL_RUNNING = new AtomicBoolean(false);
     private final GeminiClient gemini;
     private final DeviceController device;
     private final SecurePrefs prefs;
@@ -42,6 +43,7 @@ public class ScreenAgentController {
 
     public void stop() {
         running.set(false);
+        GLOBAL_RUNNING.set(false);
         if (worker != null) worker.interrupt();
     }
 
@@ -58,10 +60,11 @@ public class ScreenAgentController {
             }
             String text = rawText.trim();
             String q = text.toLowerCase(Locale.ROOT).replaceAll("[.!?।,]+$", "").trim();
+            boolean isExplicitUiAction = OfflineCommandBrain.isLikelyUiNodeCommand(q);
 
             // 0. Instant Device Controls: Volume, Brightness, Media & Flashlight (work everywhere — even without Accessibility!)
-            if (device != null) {
-                if (q.matches(".*(volume|vol|awaz|awaaz|sound|आवाज़|आवाज|वॉल्यूम|silent\\s+karo).*")) {
+            if (device != null && !isExplicitUiAction) {
+                if (q.matches(".*(\\b(volume|vol|awaz|awaaz|sound)\\b|आवाज़|आवाज|वॉल्यूम|silent\\s+karo).*") && !q.contains("setting")) {
                     int stream = android.media.AudioManager.STREAM_MUSIC;
                     if (q.contains("ring")) stream = android.media.AudioManager.STREAM_RING;
                     else if (q.contains("alarm")) stream = android.media.AudioManager.STREAM_ALARM;
@@ -69,29 +72,29 @@ public class ScreenAgentController {
 
                     String volMode = null;
                     java.util.regex.Matcher pctM = java.util.regex.Pattern.compile("(\\d{1,3})\\s*(?:%|percent|प्रतिशत)?").matcher(q);
-                    if (q.matches(".*(unmute|chalu|on\\s+karo).*")) volMode = "unmute";
-                    else if (q.matches(".*(mute|silent|band\\s+karo|band).*")) volMode = "mute";
-                    else if (q.matches(".*(full|max|100).*")) volMode = "full";
-                    else if (q.matches(".*(half|aadha|adha).*")) volMode = "half";
-                    else if (q.matches(".*(zero|min|minimum).*")) volMode = "zero";
+                    if (q.matches(".*(\\bunmute\\b|chalu|on\\s+karo).*")) volMode = "unmute";
+                    else if (q.matches(".*(\\bmute\\b|\\bsilent\\b|band\\s+karo|\\bband\\b).*")) volMode = "mute";
+                    else if (q.matches(".*(\\bfull\\b|\\bmax\\b|\\b100\\b).*")) volMode = "full";
+                    else if (q.matches(".*(\\bhalf\\b|aadha|adha).*")) volMode = "half";
+                    else if (q.matches(".*(\\bzero\\b|\\bmin\\b|minimum).*")) volMode = "zero";
                     else if (pctM.find()) volMode = pctM.group(1);
-                    else if (q.matches(".*(up|raise|increase|badha|tez|tej|zyada|jyada|high|higher|louder|बढ़ा|तेज|ज्यादा).*")) volMode = "up";
-                    else if (q.matches(".*(down|lower|decrease|kam|dheere|dhire|low|quieter|घटा|कम|धीरे).*")) volMode = "down";
+                    else if (q.matches(".*(\\bup\\b|\\braise\\b|\\bincrease\\b|badha|\\btez\\b|\\btej\\b|zyada|jyada|\\bhigh\\b|\\bhigher\\b|\\blouder\\b|बढ़ा|तेज|ज्यादा).*")) volMode = "up";
+                    else if (q.matches(".*(\\bdown\\b|\\blower\\b|\\bdecrease\\b|\\bkam\\b|dheere|dhire|\\blow\\b|\\bquieter\\b|घटा|कम|धीरे).*")) volMode = "down";
 
                     if (volMode != null) {
                         JSONObject vr = device.adjustVolumeDetailed(volMode, stream);
                         return vr.put("handled", true).put("action", "volume_" + volMode);
                     }
                 }
-                if (q.matches(".*(brightness|रोशनी|ब्राइटनेस).*")) {
+                if (q.matches(".*(\\bbrightness\\b|रोशनी|ब्राइटनेस).*") && !q.contains("setting")) {
                     String bMode = null;
                     java.util.regex.Matcher pctM = java.util.regex.Pattern.compile("(\\d{1,3})\\s*(?:%|percent)?").matcher(q);
-                    if (q.matches(".*(full|max|100).*")) bMode = "full";
-                    else if (q.matches(".*(half|aadha|50).*")) bMode = "half";
-                    else if (q.matches(".*(low|min|dim|minimum).*")) bMode = "low";
+                    if (q.matches(".*(\\bfull\\b|\\bmax\\b|\\b100\\b).*")) bMode = "full";
+                    else if (q.matches(".*(\\bhalf\\b|aadha|\\b50\\b).*")) bMode = "half";
+                    else if (q.matches(".*(\\blow\\b|\\bmin\\b|\\bdim\\b|minimum).*")) bMode = "low";
                     else if (pctM.find()) bMode = pctM.group(1);
-                    else if (q.matches(".*(up|increase|badha|tez|high|brighter|बढ़ा).*")) bMode = "up";
-                    else if (q.matches(".*(down|decrease|kam|dheere|lower|कम).*")) bMode = "down";
+                    else if (q.matches(".*(\\bup\\b|\\bincrease\\b|badha|\\btez\\b|\\bhigh\\b|brighter|बढ़ा).*")) bMode = "up";
+                    else if (q.matches(".*(\\bdown\\b|\\bdecrease\\b|\\bkam\\b|dheere|\\blower\\b|कम).*")) bMode = "down";
                     if (bMode != null) {
                         JSONObject br = device.adjustBrightnessDetailed(bMode);
                         return br.put("handled", true).put("action", "brightness_" + bMode);
@@ -296,10 +299,11 @@ public class ScreenAgentController {
             if (callback != null) callback.onFinished(false, "Goal khali hai.");
             return;
         }
-        if (running.getAndSet(true)) {
+        if (!GLOBAL_RUNNING.compareAndSet(false, true)) {
             if (callback != null) callback.onFinished(false, "Ek screen task pehle se chal raha hai. Pehle Stop karo.");
             return;
         }
+        running.set(true);
 
         worker = new Thread(() -> {
             // 0. Try zero-latency offline core command brain FIRST (works even with no API key / offline / Accessibility off for device actions!)
@@ -329,19 +333,16 @@ public class ScreenAgentController {
                         return;
                     }
 
-                    TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
-                    String jpeg = null;
+                    TalimAccessibilityService.ScreenSnapshot probe = acc.captureScreenSnapshot(false);
                     boolean shouldCaptureVision = prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true)
-                            && ((useVision && (step == 1 || snap.elements.size() < 6 || prevStepFailed))
-                                || (!useVision && snap.elements.size() < 4));
-                    if (shouldCaptureVision) {
-                        jpeg = acc.captureScreenshotBase64(720, 62);
-                        if (jpeg == null && callback != null) {
-                            String shotErr = TalimAccessibilityService.getLastScreenshotError();
-                            if (!shotErr.isEmpty()) {
-                                callback.onStep(step, "screenshot_skip", "Vision skipped: " + shotErr, 0L);
-                            }
-                        }
+                            && ((useVision && (step == 1 || probe.elements.size() < 6 || prevStepFailed))
+                                || (!useVision && probe.elements.size() < 4));
+                    TalimAccessibilityService.SynchronizedFrame frame =
+                            acc.captureSynchronizedFrame(720, 62, shouldCaptureVision);
+                    TalimAccessibilityService.ScreenSnapshot snap = frame.snapshot;
+                    String jpeg = frame.jpegBase64;
+                    if (shouldCaptureVision && jpeg == null && callback != null && !frame.screenshotError.isEmpty()) {
+                        callback.onStep(step, "screenshot_skip", "Vision skipped: " + frame.screenshotError, 0L);
                     }
 
                     GeminiClient.GeminiReply reply = gemini.decideScreenAction(goal, snap, jpeg, stepHistory);
@@ -392,6 +393,7 @@ public class ScreenAgentController {
                         return;
                     }
 
+                    String beforePkg = snap.packageName;
                     String stepNote = statusReply.isEmpty() ? action : statusReply;
                     String outcome = executeStepDetailed(acc, action, idx, textArg, x, y, x2, y2);
                     if (outcome.startsWith("GUARD:")) {
@@ -404,8 +406,18 @@ public class ScreenAgentController {
                     drive.appendOrbLog("[Agent] " + action + " -> " + outcome, "agent");
                     stepHistory.add(action + (idx >= 0 ? "[" + idx + "]" : "") + (!textArg.isEmpty() ? " '" + textArg + "'" : "") + " -> " + outcome);
 
-                    long waitMs = action.equals("open_app") ? 1400 : (action.equals("wait") ? 1100 : 750);
-                    Thread.sleep(waitMs);
+                    if (action.equals("open_app") && outcome.startsWith("OK:")) {
+                        // Poll up to 2.4s until foreground package changes (handles slow ColorOS cold launches)
+                        long waitEnd = System.currentTimeMillis() + 2400L;
+                        while (running.get() && System.currentTimeMillis() < waitEnd) {
+                            Thread.sleep(300L);
+                            String nowPkg = TalimAccessibilityService.getCurrentForegroundPackage();
+                            if (!nowPkg.isEmpty() && !nowPkg.equals(beforePkg) && !nowPkg.startsWith("Unavailable")) break;
+                        }
+                    } else {
+                        long waitMs = action.equals("wait") ? 1100L : 700L;
+                        Thread.sleep(waitMs);
+                    }
                 }
                 finish(callback, false, "Max steps (" + MAX_STEPS + ") complete ho gaye. Progress screen par check karo.");
             } catch (InterruptedException ignored) {
@@ -415,6 +427,7 @@ public class ScreenAgentController {
                 finish(callback, false, "Agent error: " + t.getMessage());
             } finally {
                 running.set(false);
+                GLOBAL_RUNNING.set(false);
             }
         }, "TalimScreenAgent");
         worker.start();

@@ -62,6 +62,10 @@ public class FloatingOrbService extends Service {
     private static volatile boolean talkModeActive = false;
     private static volatile long sessionStartMs = 0L;
     private static volatile String currentSessionPhase = "Idle";
+    private static volatile String lastOrbError = "";
+    private volatile String lastHandledCmd = "";
+    private volatile long lastHandledCmdMs = 0L;
+    private volatile long followUpToken = 0L;
 
     private WindowManager wm;
     private LinearLayout rootPanel;
@@ -99,6 +103,7 @@ public class FloatingOrbService extends Service {
     public static boolean isTalkModeActive() { return running && talkModeActive; }
     public static long getSessionStartMs() { return isTalkModeActive() ? sessionStartMs : 0L; }
     public static String getCurrentSessionPhase() { return isTalkModeActive() ? currentSessionPhase : "Idle"; }
+    public static String getLastOrbError() { return lastOrbError; }
 
     public static String formatCallDuration(long elapsedMs) {
         long totalSec = Math.max(0L, elapsedMs / 1000L);
@@ -189,7 +194,19 @@ public class FloatingOrbService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && intent.getAction() != null) {
+        if (intent == null) {
+            // Process was restarted by OS (START_STICKY on ColorOS): do NOT silently start mic from background.
+            if (talkModeActive || prefs.getBoolean(SecurePrefs.K_WAKE_MODE_ENABLED, false)) {
+                talkModeActive = false;
+                sessionStartMs = 0L;
+                currentSessionPhase = "Paused (OS restart)";
+                prefs.putBoolean(SecurePrefs.K_WAKE_MODE_ENABLED, false);
+                lastOrbError = "OS restarted FloatingOrbService — tap Talk ON to resume mic.";
+                updateNotification(voice != null ? voice.getVoiceStatusJson() : null);
+            }
+            return START_STICKY;
+        }
+        if (intent.getAction() != null) {
             switch (intent.getAction()) {
                 case ACTION_START_TALK_MODE:
                     enableTalkMode(true);
@@ -212,6 +229,7 @@ public class FloatingOrbService extends Service {
                     else voice.pausePlayback();
                     break;
                 case ACTION_STOP_PLAYBACK:
+                    followUpToken++;
                     agent.stop();
                     voice.stopSpeaking();
                     showStatus("Stopped", 2500L);
@@ -246,6 +264,7 @@ public class FloatingOrbService extends Service {
     }
 
     private void endConversationAndRelease() {
+        followUpToken++;
         talkModeActive = false;
         sessionStartMs = 0L;
         currentSessionPhase = "Idle";
@@ -268,6 +287,7 @@ public class FloatingOrbService extends Service {
                 talkModeActive = false;
                 sessionStartMs = 0L;
                 currentSessionPhase = "Permission Needed";
+                lastOrbError = "Microphone permission denied.";
                 stopCallTimer();
                 showStatus("Microphone permission allow karo!", 6500L);
                 voice.speak("Talk mode ke liye microphone permission allow karo.");
@@ -282,7 +302,20 @@ public class FloatingOrbService extends Service {
             talkModeActive = true;
             sessionStartMs = System.currentTimeMillis();
             currentSessionPhase = "Listening";
-            startAsForeground(voice.getVoiceStatusJson());
+            boolean micFgsOk = startAsForeground(voice.getVoiceStatusJson());
+            if (!micFgsOk) {
+                talkModeActive = false;
+                sessionStartMs = 0L;
+                currentSessionPhase = "Blocked (Background)";
+                lastOrbError = "Android 14-17 blocked background microphone start. Open Talim AI and tap Talk ON.";
+                stopCallTimer();
+                updateTalkChipUI();
+                updateOrbStateRing();
+                updateNotification(voice.getVoiceStatusJson());
+                showStatus("Open Talim AI app to start Live Voice Session", 5500L);
+                return;
+            }
+            lastOrbError = "";
             voice.setWakeModeEnabled(true, true); // Directly enters ACTIVE_SESSION — hands-free continuous listening!
             startCallTimer();
             updateTalkChipUI();
@@ -342,7 +375,7 @@ public class FloatingOrbService extends Service {
         String subtitle = "muted".equals(pb) ? "Muted — tap Unmute to speak"
                 : ("paused".equals(pb) ? "Speech paused"
                 : ("playing".equals(pb) ? (volZero ? "Speaking (volume is 0!)" : "Speaking (" + voiceState.optString("activeSource", "tts") + ")")
-                : "Floating orb ready — tap Talk for live voice session"));
+                : (lastOrbError.isEmpty() ? "Floating orb ready — tap Talk for live voice session" : lastOrbError)));
 
         Notification.Builder b = new Notification.Builder(this, TalimApp.CHANNEL_ORB)
                 .setSmallIcon(R.drawable.ic_notification)
@@ -365,21 +398,31 @@ public class FloatingOrbService extends Service {
         );
     }
 
-    private void startAsForeground(JSONObject voiceState) {
+    /** Returns true if requested FGS type (including MICROPHONE when talkModeActive) was granted by Android. */
+    private boolean startAsForeground(JSONObject voiceState) {
         Notification notif = buildNotification(voiceState);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            boolean wantMic = talkModeActive && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
             int fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
-            if (talkModeActive && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                fgsType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-            }
+            if (wantMic) fgsType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
             try {
                 startForeground(NOTIF_ID, notif, fgsType);
+                return true;
             } catch (Throwable t) {
-                // Safe fallback if OS denies microphone FGS promotion while backgrounded
-                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                lastOrbError = "Microphone FGS denied: " + t.getMessage();
+                try {
+                    startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                } catch (Throwable ignored) {}
+                return !wantMic;
             }
         } else {
-            startForeground(NOTIF_ID, notif);
+            try {
+                startForeground(NOTIF_ID, notif);
+                return true;
+            } catch (Throwable t) {
+                lastOrbError = "Foreground service start failed: " + t.getMessage();
+                return false;
+            }
         }
     }
 
@@ -543,7 +586,8 @@ public class FloatingOrbService extends Service {
         attachDragAndTap();
         try {
             wm.addView(rootPanel, params);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            lastOrbError = "Overlay addView failed: " + t.getMessage();
             stopSelf();
         }
     }
@@ -627,13 +671,13 @@ public class FloatingOrbService extends Service {
             voice.speak("Accessibility screen control on karo.");
             return;
         }
-        showStatus("Reading screen with Gemini...", 5000L);
-        voice.speak("Screen padh raha hoon.");
-        new Thread(() -> {
-            TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
-            String jpeg = (snap.elements.size() < 5 && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true))
-                    ? acc.captureScreenshotBase64(720, 62) : null;
-            GeminiClient.GeminiReply reply = gemini.readAndExplainScreen(null, snap, jpeg);
+        showStatus("Reading screen...", 5000L);
+        commandExecutor.execute(() -> {
+            TalimAccessibilityService.ScreenSnapshot probe = acc.captureScreenSnapshot(false);
+            boolean wantVision = probe.elements.size() < 5 && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true);
+            TalimAccessibilityService.SynchronizedFrame frame = acc.captureSynchronizedFrame(720, 62, wantVision);
+            TalimAccessibilityService.ScreenSnapshot snap = frame.snapshot;
+            GeminiClient.GeminiReply reply = gemini.readAndExplainScreen(null, snap, frame.jpegBase64);
             if (reply.ok) {
                 showStatus(reply.text + " (" + reply.latencyMs + "ms)", 8000L);
                 voice.speak(reply.text);
@@ -644,11 +688,20 @@ public class FloatingOrbService extends Service {
                 voice.speak(offlineSummary);
                 drive.appendOrbLog("Offline read screen: " + snap.packageName, "orb");
             }
-        }, "TalimOrbRead").start();
+        });
     }
 
     private void handleVoiceIntent(String text) {
-        String q = text.toLowerCase();
+        if (text == null || text.trim().isEmpty()) return;
+        String cleanCmd = text.trim();
+        long now = System.currentTimeMillis();
+        if (cleanCmd.equalsIgnoreCase(lastHandledCmd) && (now - lastHandledCmdMs) < 1200L) {
+            return; // Ignore duplicate rapid STT callback
+        }
+        lastHandledCmd = cleanCmd;
+        lastHandledCmdMs = now;
+        text = cleanCmd;
+        String q = text.toLowerCase(Locale.ROOT);
         drive.appendOrbLog(text, "orb");
 
         if (q.matches(".*(talk\\s+mode\\s+(off|band|stop)|mic\\s+band\\s+karo|stop\\s+listening|end\\s+conversation).*")) {
@@ -671,7 +724,7 @@ public class FloatingOrbService extends Service {
         }
         if (wp.matched && !wp.inlineCommand.isEmpty()) {
             text = wp.inlineCommand;
-            q = text.toLowerCase();
+            q = text.toLowerCase(Locale.ROOT);
         }
 
         if (CameraVisionController.isCameraVisionCommand(text)) {
@@ -720,15 +773,19 @@ public class FloatingOrbService extends Service {
             voice.speak(spoken);
             String followUp = direct.optString("followUpGoal", "").trim();
             if (ok && !followUp.isEmpty()) {
-                mainHandler.postDelayed(() -> agent.runGoalAsync(followUp, false, new ScreenAgentController.AgentCallback() {
-                    @Override public void onStep(int step, String action, String message, long latencyMs) {
-                        showStatus("Step " + step + ": " + message + " (" + latencyMs + "ms)", 4000L);
-                    }
-                    @Override public void onFinished(boolean success, String summary) {
-                        showStatus(summary, 6000L);
-                        voice.speak(summary);
-                    }
-                }), 1400);
+                final long token = ++followUpToken;
+                mainHandler.postDelayed(() -> {
+                    if (!running || token != followUpToken) return;
+                    agent.runGoalAsync(followUp, false, new ScreenAgentController.AgentCallback() {
+                        @Override public void onStep(int step, String action, String message, long latencyMs) {
+                            showStatus("Step " + step + ": " + message + " (" + latencyMs + "ms)", 4000L);
+                        }
+                        @Override public void onFinished(boolean success, String summary) {
+                            showStatus(summary, 6000L);
+                            voice.speak(summary);
+                        }
+                    });
+                }, 1400);
             }
             return;
         }
@@ -751,17 +808,15 @@ public class FloatingOrbService extends Service {
         // Fast Gemini Q&A with automatic live Google Search grounding on time-sensitive queries
         final String cmdText = text;
         final String cmdQ = q;
-        new Thread(() -> {
-            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
-            String screenCtx = (acc != null && cmdQ.contains("screen")) ? acc.captureScreenSnapshot().compactText : "";
-            String sys = "You are Talim AI floating assistant. Reply ultra-concisely (1-3 sentences) in Hinglish/Hindi/English.";
-            String prompt = screenCtx.isEmpty() ? cmdText : ("User asked: " + cmdText + "\nCurrent screen:\n" + screenCtx);
-            GeminiClient.GeminiReply r = gemini.generateFast(sys, prompt, null, "MINIMAL", 260, false, true);
-            String out = r.ok ? r.text : r.error;
-            String badge = r.ok ? (" (" + r.latencyMs + "ms" + (r.grounded ? " · Live" : "") + ")") : "";
-            showStatus(out + badge, 7000L);
-            voice.speak(out);
-        }, "TalimOrbAsk").start();
+        TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+        String screenCtx = (acc != null && cmdQ.contains("screen")) ? acc.captureScreenSnapshot(false).compactText : "";
+        String sys = "You are Talim AI floating assistant. Reply ultra-concisely (1-3 sentences) in Hinglish/Hindi/English.";
+        String prompt = screenCtx.isEmpty() ? cmdText : ("User asked: " + cmdText + "\nCurrent screen:\n" + screenCtx);
+        GeminiClient.GeminiReply r = gemini.generateFast(sys, prompt, null, "MINIMAL", 260, false, true);
+        String out = r.ok ? r.text : r.error;
+        String badge = r.ok ? (" (" + r.latencyMs + "ms" + (r.grounded ? " · Live" : "") + ")") : "";
+        showStatus(out + badge, 7000L);
+        voice.speak(out);
     }
 
     @Override
@@ -770,6 +825,7 @@ public class FloatingOrbService extends Service {
         talkModeActive = false;
         sessionStartMs = 0L;
         currentSessionPhase = "Idle";
+        followUpToken++;
         stopCallTimer();
         if (hidePillRunnable != null) mainHandler.removeCallbacks(hidePillRunnable);
         commandExecutor.shutdownNow();

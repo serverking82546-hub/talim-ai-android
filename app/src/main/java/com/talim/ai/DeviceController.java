@@ -598,8 +598,15 @@ public class DeviceController {
                 } else {
                     am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
                     if (max >= 12) am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0);
-                    target = am.getStreamVolume(stream);
                 }
+                int actual = am.getStreamVolume(stream);
+                if (cur < max && actual == cur) {
+                    String msg = "OS ignored volume raise (Android 17 background audio hardening or locked volume). Open Talim AI or keep Live Session notification active.";
+                    recordDeviceAction(false, "volume_up", msg);
+                    return out.put("ok", false).put("verified", false).put("stream", sName)
+                            .put("current", actual).put("max", max).put("reason", msg).put("spoken", "Volume change block ho gaya — app ya Talk Mode notification active rakho.");
+                }
+                target = actual;
                 int pct = Math.round((target * 100f) / max);
                 spoken = sName + " volume badha kar " + pct + " percent kar diya.";
             } else if (m.equals("down") || m.equals("lower")) {
@@ -610,21 +617,31 @@ public class DeviceController {
                 } else {
                     am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
                     if (max >= 12) am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0);
-                    target = am.getStreamVolume(stream);
                 }
+                int actual = am.getStreamVolume(stream);
+                if (cur > 0 && actual == cur) {
+                    String msg = "OS ignored volume lower (Android 17 background audio hardening or locked volume).";
+                    recordDeviceAction(false, "volume_down", msg);
+                    return out.put("ok", false).put("verified", false).put("stream", sName)
+                            .put("current", actual).put("max", max).put("reason", msg).put("spoken", "Volume change block ho gaya — app ya Talk Mode notification active rakho.");
+                }
+                target = actual;
                 int pct = Math.round((target * 100f) / max);
                 spoken = sName + " volume kam kar ke " + pct + " percent kar diya.";
             } else if (m.equals("full") || m.equals("max")) {
                 target = max;
                 am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                target = am.getStreamVolume(stream);
                 spoken = sName + " volume full kar diya.";
             } else if (m.equals("half")) {
                 target = Math.round(max * 0.5f);
                 am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                target = am.getStreamVolume(stream);
                 spoken = sName + " volume 50 percent kar diya.";
             } else if (m.equals("min") || m.equals("zero")) {
                 target = 0;
                 am.setStreamVolume(stream, 0, AudioManager.FLAG_SHOW_UI);
+                target = am.getStreamVolume(stream);
                 spoken = sName + " volume zero kar diya.";
             } else if (m.equals("mute")) {
                 am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
@@ -635,9 +652,8 @@ public class DeviceController {
                 if (am.getStreamVolume(stream) == 0) {
                     target = Math.max(1, Math.round(max * 0.4f));
                     am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
-                } else {
-                    target = am.getStreamVolume(stream);
                 }
+                target = am.getStreamVolume(stream);
                 spoken = sName + " volume unmute kar diya.";
             } else {
                 String digits = m.replaceAll("[^0-9]", "");
@@ -646,13 +662,25 @@ public class DeviceController {
                     return out.put("ok", false).put("reason", "Unknown volume command: " + mode);
                 }
                 int pct = Math.max(0, Math.min(100, Integer.parseInt(digits)));
-                target = Math.max(0, Math.min(max, Math.round(max * (pct / 100f))));
-                am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
-                spoken = sName + " volume " + pct + " percent kar diya.";
+                int desired = Math.max(0, Math.min(max, Math.round(max * (pct / 100f))));
+                am.setStreamVolume(stream, desired, AudioManager.FLAG_SHOW_UI);
+                target = am.getStreamVolume(stream);
+                int actualPct = Math.round((target * 100f) / max);
+                spoken = sName + " volume " + actualPct + " percent kar diya.";
             }
             int finalPct = Math.round((target * 100f) / max);
+            boolean verifiedChange = (target != cur) || (m.equals("up") && cur == max) || (m.equals("down") && cur == 0)
+                    || (m.equals("full") && cur == max) || (m.equals("zero") && cur == 0) || (m.equals("min") && cur == 0)
+                    || (m.equals("mute") && cur == 0) || (m.equals("unmute") && cur > 0);
+            if (!verifiedChange && !m.matches("\\d+") && !m.equals("half")) {
+                String msg = "Volume stayed at " + finalPct + "% (OS audio restriction may be active).";
+                recordDeviceAction(false, "volume_" + m, msg);
+                return out.put("ok", false).put("verified", false).put("stream", sName)
+                        .put("current", target).put("max", max).put("percent", finalPct)
+                        .put("reason", msg).put("spoken", "Volume change nahi ho paya — phone restriction check karo.");
+            }
             recordDeviceAction(true, "volume_" + m, sName + " -> " + finalPct + "%");
-            return out.put("ok", true).put("stream", sName).put("current", target)
+            return out.put("ok", true).put("verified", verifiedChange).put("stream", sName).put("current", target)
                     .put("max", max).put("percent", finalPct).put("spoken", spoken);
         } catch (SecurityException se) {
             String msg = "Permission/DND policy blocked volume change: " + se.getMessage();
@@ -924,6 +952,7 @@ public class DeviceController {
             j.put("contacts", hasPermission(Manifest.permission.READ_CONTACTS));
             j.put("alarms", isExactAlarmGranted());
             j.put("orb_running", FloatingOrbService.isRunning());
+            j.put("orb_last_error", FloatingOrbService.getLastOrbError());
             j.put("voice_control_enabled", FloatingOrbService.isTalkModeActive());
             j.put("voice_session_start_ms", FloatingOrbService.getSessionStartMs());
             j.put("voice_session_phase", FloatingOrbService.getCurrentSessionPhase());
@@ -932,6 +961,8 @@ public class DeviceController {
             j.put("last_error", lastErr);
             j.put("last_screenshot_error", lastShotErr);
             j.put("last_action_ms", Math.max(accMs, devMs));
+            long shotAt = TalimAccessibilityService.getLastScreenshotAtMs();
+            j.put("last_screenshot_age_ms", shotAt > 0 ? Math.max(0L, System.currentTimeMillis() - shotAt) : -1L);
             j.put("torch_on", torchOn);
             j.put("torch_available", context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH));
             j.put("media_volume", mediaVol);
@@ -963,6 +994,24 @@ public class DeviceController {
     public void openBatterySettings() {
         Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + context.getPackageName()));
         if (!startActivitySafe(i)) startActivitySafe(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+    }
+    /**
+     * Legitimate OEM settings shortcut for ColorOS / Realme UI / OnePlus background auto-launch & battery screens.
+     * Falls back cleanly to standard Android App Info when unavailable.
+     */
+    public void openOemBackgroundSettings() {
+        String[][] oemTargets = {
+                {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+                {"com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity"},
+                {"com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"},
+                {"com.coloros.oppoguardelf", "com.coloros.powermanager.fuelgaue.PowerUsageModelActivity"}
+        };
+        PackageManager pm = context.getPackageManager();
+        for (String[] pair : oemTargets) {
+            Intent i = new Intent().setComponent(new ComponentName(pair[0], pair[1]));
+            if (pm.resolveActivity(i, 0) != null && startActivitySafe(i)) return;
+        }
+        openAppSettings();
     }
     public void openAlarmSettings() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) startActivitySafe(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + context.getPackageName())));

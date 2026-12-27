@@ -39,7 +39,7 @@ import java.util.regex.Pattern;
  */
 public class OfflineCommandBrain {
     private static final String TAG = "TalimOfflineCore";
-    public static final int CORE_VERSION = 173;
+    public static final int CORE_VERSION = 174;
     private static final String CORE_DIR = "core";
     private static final String CORE_FILE = "offline_commands.json";
 
@@ -220,47 +220,51 @@ public class OfflineCommandBrain {
                 }
             }
 
+            boolean isUiAction = isLikelyUiNodeCommand(q);
+
             // 2. Offline device info queries (Battery, Time, Date, Clipboard, Help)
-            if (q.matches(".*(battery|charging|charge\\s+kitna|बैटरी).*") && !q.matches(".*(setting|open|kholo).*")) {
+            if (!isUiAction && q.matches(".*(battery|charging|charge\\s+kitna|बैटरी).*") && !q.matches(".*(setting|open|kholo).*")) {
                 return getBatteryReply(context);
             }
-            if (q.matches(".*(time\\s+kya|kya\\s+time|kitne\\s+baje|samay\\s+kya|what\\s+time|current\\s+time|समय\\s+क्या|कितने\\s+बजे).*")) {
+            if (!isUiAction && q.matches(".*(time\\s+kya|kya\\s+time|kitne\\s+baje|samay\\s+kya|what\\s+time|current\\s+time|समय\\s+क्या|कितने\\s+बजे).*")) {
                 String tStr = new SimpleDateFormat("hh:mm a", Locale.US).format(new Date());
                 return out.put("handled", true).put("ok", true).put("action", "offline_time")
                         .put("offlineCore", true).put("spoken", "Abhi " + tStr + " ho rahe hain.");
             }
-            if (q.matches(".*(date\\s+kya|aaj\\s+ki\\s+date|aaj\\s+kaun\\s+sa\\s+din|today'?s?\\s+date|what\\s+date|तारीख|आज\\s+क्या\\s+दिन).*")) {
+            if (!isUiAction && q.matches(".*(date\\s+kya|aaj\\s+ki\\s+date|aaj\\s+kaun\\s+sa\\s+din|today'?s?\\s+date|what\\s+date|तारीख|आज\\s+क्या\\s+दिन).*")) {
                 String dStr = new SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.ENGLISH).format(new Date());
                 return out.put("handled", true).put("ok", true).put("action", "offline_date")
                         .put("offlineCore", true).put("spoken", "Aaj " + dStr + " hai.");
             }
-            if (q.matches(".*(clipboard|copy\\s+kya\\s+hai|copied\\s+text|क्लिपबोर्ड).*") && device != null) {
+            if (!isUiAction && q.matches(".*(clipboard|copy\\s+kya\\s+hai|copied\\s+text|क्लिपबोर्ड).*") && device != null) {
                 String clip = device.readClipboard();
                 String msg = (clip == null || clip.trim().isEmpty()) ? "Clipboard khali hai." : ("Clipboard me hai: " + truncate(clip.trim(), 160));
                 return out.put("handled", true).put("ok", true).put("action", "read_clipboard")
                         .put("offlineCore", true).put("spoken", msg);
             }
-            if (q.matches(".*(kya\\s+kya\\s+kar\\s+sakte|offline\\s+command|help\\s+command|what\\s+can\\s+you\\s+do).*")) {
+            if (!isUiAction && q.matches(".*(kya\\s+kya\\s+kar\\s+sakte|offline\\s+command|help\\s+command|what\\s+can\\s+you\\s+do).*")) {
                 return out.put("handled", true).put("ok", true).put("action", "offline_help")
                         .put("offlineCore", true)
                         .put("spoken", "Main bina internet ke app open, YouTube/Google search, Wi-Fi/Bluetooth/Hotspot settings, volume, brightness, torch, scroll, back, home, tap, type, alarm, timer, call, battery aur time bata sakta hoon.");
             }
 
             // 3. Offline Alarm & Timer & Call intents
-            JSONObject alarmRes = tryParseAlarm(device, q);
-            if (alarmRes != null) return alarmRes;
-            JSONObject timerRes = tryParseTimer(device, q);
-            if (timerRes != null) return timerRes;
-            JSONObject callRes = tryParseCall(device, text, q);
-            if (callRes != null) return callRes;
+            if (!isUiAction) {
+                JSONObject alarmRes = tryParseAlarm(device, q);
+                if (alarmRes != null) return alarmRes;
+                JSONObject timerRes = tryParseTimer(device, q);
+                if (timerRes != null) return timerRes;
+                JSONObject callRes = tryParseCall(device, text, q);
+                if (callRes != null) return callRes;
 
-            // 4. Offline Compound Macros (ZERO Gemini API needed!)
-            JSONObject macroRes = tryExecuteCompoundMacro(context, device, text, q);
-            if (macroRes != null) return macroRes;
+                // 4. Offline Compound Macros (ZERO Gemini API needed!)
+                JSONObject macroRes = tryExecuteCompoundMacro(context, device, text, q);
+                if (macroRes != null) return macroRes;
 
-            // 5. Offline Android Settings Deep-Links (Wi-Fi, Bluetooth, Hotspot, Data, Display, etc.)
-            JSONObject setRes = tryOpenSettingPanel(context, q);
-            if (setRes != null) return setRes;
+                // 5. Offline Android Settings Deep-Links (requires explicit settings/open intent — never hijacks tap/read!)
+                JSONObject setRes = tryOpenSettingPanel(context, q);
+                if (setRes != null) return setRes;
+            }
 
             // 6. Extended Navigation / Power / Lock / Scroll Top & Bottom / Enter / Common Buttons
             TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
@@ -287,7 +291,7 @@ public class OfflineCommandBrain {
                 return out.put("handled", true).put("ok", r.ok).put("action", "scroll_bottom").put("offlineCore", true)
                         .put("reason", r.reason).put("spoken", r.ok ? "Bottom ki taraf scroll kar diya." : r.reason);
             }
-            if (q.matches("^(enter|search|submit|send|done|go)\\s*(dabao|daba\\s+do|karo|button|press)?$")) {
+            if (q.matches("^(enter|search|submit|send|done)\\s*(dabao|daba\\s+do|karo|button|press)?$|^go\\s+(button|dabao|daba\\s+do|press)$")) {
                 if (acc == null) return accMissing(out, "enter");
                 if (q.startsWith("enter")) {
                     boolean ok = acc.pressEnterOnFocused();
@@ -392,11 +396,23 @@ public class OfflineCommandBrain {
         return sb.toString();
     }
 
+    /**
+     * Returns true when the command explicitly targets a live on-screen UI control (tap/click/type/read),
+     * preventing OfflineCommandBrain from hijacking phrases like "tap Wi-Fi" or "tap Battery" inside Settings.
+     */
+    public static boolean isLikelyUiNodeCommand(String q) {
+        if (q == null || q.isEmpty()) return false;
+        String low = q.trim().toLowerCase(Locale.ROOT);
+        return low.matches("^(?:please\\s+)?(?:tap|click|press|hit|long\\s+press|long\\s+click|type|likho|likh\\s+do|enter\\s+text|dabao|daba\\s+do)\\b.*")
+                || low.matches(".*\\b(tap\\s+karo|click\\s+karo|press\\s+karo|type\\s+karo|dabao|daba\\s+do|दबाओ|क्लिक\\s+करो|टैप\\s+करो)$")
+                || low.matches(".*(screen\\s+(par|pe)\\s+kya|kya\\s+likha|read\\s+(this|the\\s+)?screen|what('?s|\\s+is)\\s+on\\s+(the\\s+|my\\s+)?screen).*");
+    }
+
     private static JSONObject tryExecuteCompoundMacro(Context context, DeviceController device, String raw, String q) throws Exception {
         JSONObject out = new JSONObject();
 
-        // A. YouTube search/play macro: "YouTube khol ke Lo-fi music search karo" / "youtube par lo-fi chalao"
-        Matcher yt1 = Pattern.compile("^(?:talim\\s+)?(?:youtube|yt|यूट्यूब)\\s+(?:khol\\s*ke|khol\\s*kar|open\\s+and|me|par|pe)\\s+(?:search\\s+)?(.+?)(?:\\s+(?:search\\s+karo|search|play\\s+karo|play|chalao|dhoondho|dhundo|dikhao))?$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw.trim());
+        // A. YouTube search/play macro: "YouTube khol ke Lo-fi music search karo" / "open youtube and search lo-fi"
+        Matcher yt1 = Pattern.compile("^(?:talim\\s+)?(?:open\\s+)?(?:youtube|yt|यूट्यूब)\\s+(?:khol\\s*ke|khol\\s*kar|kholke|open\\s+and|and|me|par|pe)\\s+(?:search\\s+|play\\s+)?(.+?)(?:\\s+(?:search\\s+karo|search|play\\s+karo|play|chalao|dhoondho|dhundo|dikhao))?$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw.trim());
         Matcher yt2 = Pattern.compile("^(?:open\\s+)?(?:search|play)\\s+(.+?)\\s+(?:on|in)\\s+(?:youtube|yt)$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw.trim());
         String ytQuery = null;
         if (yt1.matches()) ytQuery = yt1.group(1).trim();
@@ -413,7 +429,7 @@ public class OfflineCommandBrain {
         }
 
         // B. Google / Web search macro
-        Matcher g1 = Pattern.compile("^(?:google|chrome|browser)\\s+(?:khol\\s*ke|me|par|pe)\\s+(.+?)(?:\\s+(?:search\\s+karo|search|kholo|dhoondho|dhundo|dikhao))?$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw.trim());
+        Matcher g1 = Pattern.compile("^(?:google|chrome|browser)\\s+(?:khol\\s*ke|khol\\s*kar|open\\s+and|me|par|pe)\\s+(.+?)(?:\\s+(?:search\\s+karo|search|kholo|dhoondho|dhundo|dikhao))?$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw.trim());
         Matcher g2 = Pattern.compile("^(?:google|search)\\s+(.+?)\\s+(?:on|in)\\s+(?:google|chrome|browser)$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw.trim());
         String gQuery = null;
         if (g1.matches()) gQuery = g1.group(1).trim();
@@ -433,7 +449,7 @@ public class OfflineCommandBrain {
         }
 
         // C. Maps search macro
-        Matcher m1 = Pattern.compile("^(?:maps|google\\s+maps?)\\s+(?:khol\\s*ke|me|par|pe)\\s+(.+?)(?:\\s+(?:search\\s+karo|dikhao|dhoondho|navigate|kholo))?$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw.trim());
+        Matcher m1 = Pattern.compile("^(?:maps|google\\s+maps?)\\s+(?:khol\\s*ke|khol\\s*kar|me|par|pe)\\s+(.+?)(?:\\s+(?:search\\s+karo|dikhao|dhoondho|navigate|kholo))?$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw.trim());
         if (m1.matches()) {
             String place = m1.group(1).trim();
             boolean ok = startIntentSafe(context, new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(place))));
@@ -442,7 +458,7 @@ public class OfflineCommandBrain {
         }
 
         // D. Play Store search macro
-        Matcher p1 = Pattern.compile("^(?:play\\s*store)\\s+(?:khol\\s*ke|me|par|pe)\\s+(.+?)(?:\\s+(?:search\\s+karo|dhoondho|install|download|kholo))?$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw.trim());
+        Matcher p1 = Pattern.compile("^(?:play\\s*store)\\s+(?:khol\\s*ke|khol\\s*kar|me|par|pe)\\s+(.+?)(?:\\s+(?:search\\s+karo|dhoondho|install|download|kholo))?$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw.trim());
         if (p1.matches()) {
             String appTerm = p1.group(1).trim();
             boolean ok = startIntentSafe(context, new Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(appTerm))));
@@ -459,11 +475,18 @@ public class OfflineCommandBrain {
     }
 
     public static JSONObject tryOpenSettingPanel(Context context, String q) throws Exception {
+        if (isLikelyUiNodeCommand(q)) return null;
+        boolean explicitOpen = q.matches(".*(setting|settings|open|kholo|khol|jao|chalo|show|go\\s+to|panel|option|खोलो|सेटिंग).*")
+                || q.split("\\s+").length <= 2;
+        if (!explicitOpen) return null;
+        // Never hijack questions about passwords, status, or explanations
+        if (q.matches(".*(password|status|check|why|kyu|kya\\s+hai|kaise|explain|how\\s+to|batao).*")) return null;
+
         String key = null;
-        if (q.matches(".*(wi-?fi|वाईफाई).*")) key = "wifi";
-        else if (q.matches(".*(bluetooth|ब्लूटूथ).*")) key = "bluetooth";
-        else if (q.matches(".*(hotspot|tether|हॉटस्पॉट).*")) key = "hotspot";
-        else if (q.matches(".*(airplane|flight\\s+mode).*")) key = "airplane";
+        if (q.matches(".*(\\bwi-?fi\\b|वाईफाई).*")) key = "wifi";
+        else if (q.matches(".*(\\bbluetooth\\b|ब्लूटूथ).*")) key = "bluetooth";
+        else if (q.matches(".*(\\bhotspot\\b|\\btether\\b|हॉटस्पॉट).*")) key = "hotspot";
+        else if (q.matches(".*(\\bairplane\\b|flight\\s+mode).*")) key = "airplane";
         else if (q.matches(".*(mobile\\s+data|roaming|data\\s+setting|internet\\s+setting).*")) key = "mobile_data";
         else if (q.matches(".*(display|screen\\s+setting|dark\\s+mode|wallpaper).*") && q.contains("setting")) key = "display";
         else if (q.matches(".*(sound|ringtone|vibration).*") && q.contains("setting")) key = "sound";
@@ -472,15 +495,15 @@ public class OfflineCommandBrain {
         else if (q.matches(".*(location|gps).*") && (q.contains("setting") || q.contains("on") || q.contains("khol"))) key = "location";
         else if (q.matches(".*(security|fingerprint|face\\s+lock).*") && q.contains("setting")) key = "security";
         else if (q.matches(".*(privacy).*") && q.contains("setting")) key = "privacy";
-        else if (q.matches(".*(accessibility).*")) key = "accessibility";
-        else if (q.matches(".*(overlay|draw\\s+over).*")) key = "overlay";
+        else if (q.matches(".*(\\baccessibility\\b).*")) key = "accessibility";
+        else if (q.matches(".*(\\boverlay\\b|draw\\s+over).*")) key = "overlay";
         else if (q.matches(".*(developer\\s+option|usb\\s+debug).*")) key = "developer";
         else if (q.matches(".*(date\\s+and\\s+time|date\\s+setting|time\\s+setting).*")) key = "date_time";
         else if (q.matches(".*(language\\s+setting|locale).*")) key = "language";
         else if (q.matches(".*(cast\\s+setting|screen\\s+cast|wireless\\s+display).*")) key = "cast";
-        else if (q.matches(".*(nfc).*")) key = "nfc";
-        else if (q.matches(".*(vpn).*")) key = "vpn";
-        else if (q.matches(".*(dnd|do\\s+not\\s+disturb).*")) key = "dnd";
+        else if (q.matches(".*(\\bnfc\\b).*")) key = "nfc";
+        else if (q.matches(".*(\\bvpn\\b).*")) key = "vpn";
+        else if (q.matches(".*(\\bdnd\\b|do\\s+not\\s+disturb).*")) key = "dnd";
         else if (q.matches(".*(tts\\s+setting|voice\\s+setting).*")) key = "tts";
         else if (q.matches(".*(app\\s+setting|manage\\s+apps|all\\s+apps).*")) key = "apps";
         else if (q.matches(".*(notification\\s+setting).*")) key = "notifications";

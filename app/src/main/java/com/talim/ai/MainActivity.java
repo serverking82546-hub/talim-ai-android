@@ -102,7 +102,20 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
-                runOnUiThread(() -> request.grant(request.getResources()));
+                runOnUiThread(() -> {
+                    List<String> allowed = new ArrayList<>();
+                    for (String res : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)
+                                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            allowed.add(res);
+                        } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)
+                                && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            allowed.add(res);
+                        }
+                    }
+                    if (!allowed.isEmpty()) request.grant(allowed.toArray(new String[0]));
+                    else request.deny();
+                });
             }
         });
 

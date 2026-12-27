@@ -2629,7 +2629,9 @@
           go_home: { type: "home" },
           recents: { type: "recents" },
           notifications: { type: "notifications" },
-          screenshot: { type: "screenshot" }
+          quick_settings: { type: "quick_settings" },
+          screenshot: { type: "screenshot" },
+          lock_screen: { type: "lock" }
         };
         if (screenMap[action]) {
           try {
@@ -3220,10 +3222,55 @@
       }
     });
 
+    const _pendingDirectActions = {};
+    let _lastProcessedCmdText = "";
+    let _lastProcessedCmdMs = 0;
+
+    window.onNativeDirectActionResult = function(res) {
+      const slot = res && _pendingDirectActions[res.reqId];
+      if (!slot) return;
+      delete _pendingDirectActions[res.reqId];
+      clearTimeout(slot.timer);
+      slot.resolve(res);
+    };
+
+    function runDirectActionNonBlocking(text) {
+      if (isNativeBridgeLive() && window.AndroidBridge.tryDirectScreenActionAsync) {
+        const reqId = "da_" + Date.now() + "_" + Math.floor(Math.random() * 9999);
+        return new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            delete _pendingDirectActions[reqId];
+            resolve({ handled: false, ok: false, error: "Direct action timeout" });
+          }, 8000);
+          _pendingDirectActions[reqId] = { resolve, timer };
+          window.AndroidBridge.tryDirectScreenActionAsync(reqId, text);
+        });
+      }
+      if (isNativeBridgeLive() && window.AndroidBridge.tryDirectScreenActionJson) {
+        try { return Promise.resolve(JSON.parse(window.AndroidBridge.tryDirectScreenActionJson(text))); }
+        catch (e) { return Promise.resolve({ handled: false, ok: false, error: e.message }); }
+      }
+      return Promise.resolve({ handled: false });
+    }
+
+    function launchFollowUpAgentDirect(goal) {
+      if (!goal || !window.AndroidBridge || !window.AndroidBridge.startScreenAgent) return;
+      const vision = !!document.getElementById("vision-screen-toggle")?.checked;
+      const badge = document.getElementById("agent-status-badge");
+      if (badge) badge.textContent = "Running...";
+      window.AndroidBridge.startScreenAgent(goal, vision);
+    }
+
     async function processCommand(text) {
       // Strip optional leading wake-word so "Talim YouTube open karo" works identically on mic tap too
       const wakeStripped = text.replace(/^(?:hey\s+|ok\s+|hello\s+|suno\s+)?(?:talim|taleem|taalim|तालीम)(?:\s+ai)?[\s,.:!?।]+/i, "").trim();
       if (wakeStripped) text = wakeStripped;
+      const nowMs = Date.now();
+      if (text.toLowerCase() === _lastProcessedCmdText && (nowMs - _lastProcessedCmdMs) < 1200) {
+        return; // Prevent duplicate rapid voice/tap command execution
+      }
+      _lastProcessedCmdText = text.toLowerCase();
+      _lastProcessedCmdMs = nowMs;
       const q = text.toLowerCase();
       document.getElementById("voice-status").textContent = "Thinking...";
       addHistory(text, "voice");
@@ -3241,28 +3288,24 @@
         return;
       }
 
-      // Unified Read -> Act direct screen control & instant voice app launch (live Accessibility node actions!)
-      if (isNativeBridgeLive() && window.AndroidBridge.tryDirectScreenActionJson) {
+      // Unified Read -> Act direct screen control & instant voice app launch (non-blocking worker thread!)
+      if (isNativeBridgeLive() && (window.AndroidBridge.tryDirectScreenActionAsync || window.AndroidBridge.tryDirectScreenActionJson)) {
         try {
-          const dr = JSON.parse(window.AndroidBridge.tryDirectScreenActionJson(text));
-          if (dr.handled) {
+          const dr = await runDirectActionNonBlocking(text);
+          if (dr && dr.handled) {
             if (dr.ok && dr.followUpGoal) {
-              setTimeout(() => {
-                document.getElementById("agent-goal-input").value = dr.followUpGoal;
-                runScreenAgentGoal();
-              }, 1300);
+              setTimeout(() => launchFollowUpAgentDirect(dr.followUpGoal), 1300);
             }
             const msg = dr.spoken || (dr.ok ? "Done." : (dr.reason || dr.error || "Action blocked."));
             showToast((dr.ok ? "✓ " : "⚠️ ") + msg);
             return replyVoice(msg);
           }
-          if (dr.needsReadScreen) {
+          if (dr && dr.needsReadScreen) {
             readScreenNow(true);
             return;
           }
-          if (dr.needsAgent) {
-            document.getElementById("agent-goal-input").value = dr.goal || text;
-            runScreenAgentGoal();
+          if (dr && dr.needsAgent) {
+            launchFollowUpAgentDirect(dr.goal || text);
             return replyVoice("Screen par kar raha hoon: " + (dr.goal || text));
           }
         } catch (e) {}
@@ -3433,11 +3476,11 @@
       addHistory(text);
       saveLocalState();
 
-      // Route screen control / app launch commands directly via Read -> Act (no manual Read tap needed!)
-      if (isNativeBridgeLive() && window.AndroidBridge.tryDirectScreenActionJson) {
+      // Route screen control / app launch commands directly via non-blocking Read -> Act worker!
+      if (isNativeBridgeLive() && (window.AndroidBridge.tryDirectScreenActionAsync || window.AndroidBridge.tryDirectScreenActionJson)) {
         try {
-          const dr = JSON.parse(window.AndroidBridge.tryDirectScreenActionJson(text));
-          if (dr.handled) {
+          const dr = await runDirectActionNonBlocking(text);
+          if (dr && dr.handled) {
             const msg = dr.spoken || (dr.ok ? "Done." : (dr.reason || dr.error || "Action blocked."));
             state.messages.push({
               role: "ai",
@@ -3449,28 +3492,24 @@
             scheduleLocalAndDriveBackup("chat_action");
             speakText(msg);
             if (dr.ok && dr.followUpGoal) {
-              setTimeout(() => {
-                document.getElementById("agent-goal-input").value = dr.followUpGoal;
-                runScreenAgentGoal();
-              }, 1300);
+              setTimeout(() => launchFollowUpAgentDirect(dr.followUpGoal), 1300);
             }
             return;
           }
-          if (dr.needsReadScreen) {
+          if (dr && dr.needsReadScreen) {
             state.messages.push({ role: "ai", text: "📱 Reading active screen & speaking aloud…", meta: "Read Screen" });
             saveLocalState();
             renderChat();
             readScreenNow(true);
             return;
           }
-          if (dr.needsAgent) {
+          if (dr && dr.needsAgent) {
             const goal = dr.goal || text;
             const msg = "Screen agent chala raha hoon: " + goal;
             state.messages.push({ role: "ai", text: "🤖 " + msg, meta: "Read → Act Agent" });
             saveLocalState();
             renderChat();
-            document.getElementById("agent-goal-input").value = goal;
-            runScreenAgentGoal();
+            launchFollowUpAgentDirect(goal);
             speakText(msg);
             return;
           }
@@ -3687,6 +3726,7 @@
         case "open_notif_settings": return callAndroidBridge("openNotificationSettings") || showToast("APK required for Notification settings");
         case "open_notif_listener": return callAndroidBridge("openNotificationListenerSettings") || showToast("APK required for Notification Listener");
         case "open_battery": return callAndroidBridge("openBatterySettings") || showToast("APK required for Battery settings");
+        case "open_oem_battery": return callAndroidBridge("openOemBackgroundSettings") || callAndroidBridge("openBatterySettings") || showToast("APK required for Battery settings");
         case "open_alarms": return callAndroidBridge("openAlarmSettings") || showToast("APK required for Alarm settings");
         case "open_tts_settings": return openTtsSettingsUI();
         case "install_tts_data": return openInstallTtsDataUI();
@@ -3789,6 +3829,7 @@
           const vcOn = !!(s.voice_control_enabled || (window.AndroidBridge.isTalkModeOrbActive && window.AndroidBridge.isTalkModeOrbActive()));
           const lastSt = s.last_action_status || "Idle";
           const lastErr = s.last_error || "";
+          const orbErr = s.orb_last_error || "";
           const shotErr = s.last_screenshot_error || "";
           const connNote = (!svcLive && svcInSet && s.accessibility_connection_note) ? s.accessibility_connection_note : "";
           const volInfo = (typeof s.media_volume === "number" && s.media_volume >= 0) ? ` · Vol ${s.media_volume}/${s.media_max_volume}` : "";
@@ -3796,6 +3837,7 @@
           fgEl.innerHTML = `<div>Foreground: <b>${esc(pkg)}</b> · Service: ${svcLabel} · Talk: ${vcOn ? "ON" : "OFF"}${volInfo}${torchInfo}</div>`
             + `<div>Last Action: ${esc(lastSt)}</div>`
             + (connNote ? `<div style="color:#fde68a;margin-top:2px;">${esc(connNote)}</div>` : "")
+            + (orbErr ? `<div style="color:#fda4af;margin-top:2px;">Orb: ${esc(orbErr)}</div>` : "")
             + (shotErr ? `<div style="color:#fda4af;margin-top:2px;">Screenshot: ${esc(shotErr)}</div>` : "")
             + (lastErr && lastErr !== shotErr ? `<div style="color:#fda4af;margin-top:2px;">Error: ${esc(lastErr)}</div>` : "");
           const accBtn = document.getElementById("diag-acc-btn");

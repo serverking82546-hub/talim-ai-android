@@ -207,6 +207,8 @@ public class VoiceController {
     private volatile boolean duckingForSpeech = false;
     private Runnable restartWakeRunnable;
     private Runnable pendingInitFallbackRunnable;
+    private Runnable ttsWatchdogRunnable;
+    private Runnable recognizerWatchdogRunnable;
 
     private MediaPlayer mediaPlayer;
     private SpeechRecognizer recognizer;
@@ -581,7 +583,7 @@ public class VoiceController {
                         emitWakeState();
                         if (!wp.inlineCommand.isEmpty()) {
                             if (sessionListener != null) sessionListener.onCommandReady(wp.inlineCommand, true);
-                            scheduleWakeRestart(2200L);
+                            scheduleWakeRestart(4500L);
                         } else {
                             speak("Haan boliye, main Talim AI sun raha hoon.");
                         }
@@ -595,7 +597,7 @@ public class VoiceController {
                     emitPlaybackState();
                     if (sessionListener != null) sessionListener.onCommandReady(cmd, false);
                     // Safety net: keep ACTIVE_SESSION alive even if a command produces no TTS (canceled if TTS starts)
-                    scheduleWakeRestart(2200L);
+                    scheduleWakeRestart(4500L);
                 }
             }
         }, false);
@@ -739,15 +741,60 @@ public class VoiceController {
         }
     }
 
+    private void cancelTtsWatchdog() {
+        if (ttsWatchdogRunnable != null) {
+            mainHandler.removeCallbacks(ttsWatchdogRunnable);
+            ttsWatchdogRunnable = null;
+        }
+    }
+
+    private void scheduleTtsWatchdog(String text) {
+        cancelTtsWatchdog();
+        int len = text == null ? 0 : text.length();
+        long timeoutMs = Math.max(6000L, Math.min(45000L, len * 90L + 4000L));
+        ttsWatchdogRunnable = () -> {
+            if (speaking || duckingForSpeech) {
+                Log.w(TAG, "TTS utterance callback timed out after " + timeoutMs + "ms — unlocking Talk Mode");
+                activeUtteranceId = "";
+                onSpeechEnded();
+            }
+        };
+        mainHandler.postDelayed(ttsWatchdogRunnable, timeoutMs);
+    }
+
+    private void cancelRecognizerWatchdog() {
+        if (recognizerWatchdogRunnable != null) {
+            mainHandler.removeCallbacks(recognizerWatchdogRunnable);
+            recognizerWatchdogRunnable = null;
+        }
+    }
+
+    private void scheduleRecognizerWatchdog(boolean userInitiated) {
+        cancelRecognizerWatchdog();
+        recognizerWatchdogRunnable = () -> {
+            if (recognizerBusy) {
+                Log.w(TAG, "SpeechRecognizer stuck busy >18s — recreating cleanly");
+                recognizerBusy = false;
+                destroyRecognizerInternal();
+                if (!userInitiated && wakeModeEnabled && !speaking && !duckingForSpeech) {
+                    scheduleWakeRestart(1500L);
+                }
+            }
+        };
+        mainHandler.postDelayed(recognizerWatchdogRunnable, 18000L);
+    }
+
     private void onSpeechBegan() {
         speaking = true;
         duckingForSpeech = true;
         cancelPendingWakeRestart();
         stopListening(); // Hard pause/duck wake recognizer while speaking to stop echo loops
+        scheduleTtsWatchdog(lastText);
         if (wakeModeEnabled) setSessionPhase("Speaking", "");
     }
 
     private void onSpeechEnded() {
+        cancelTtsWatchdog();
         speaking = false;
         duckingForSpeech = false;
         abandonSpeechAudioFocus();
@@ -760,7 +807,7 @@ public class VoiceController {
         }
         emitPlaybackState();
         broadcastBus("external_playing", false);
-        if (wakeModeEnabled) scheduleWakeRestart(900L);
+        if (wakeModeEnabled) scheduleWakeRestart(950L);
     }
 
     private void applyPreferredVoice(String gender) {
@@ -840,7 +887,7 @@ public class VoiceController {
             float rate = wantFemale ? 1.02f : 0.98f;
             tts.setPitch(pitch);
             tts.setSpeechRate(rate);
-            lastAppliedGender = wantGender;
+            if (voiceSetOk) lastAppliedGender = wantGender;
         } catch (Throwable t) {
             Log.w(TAG, "applyPreferredVoice error: " + t.getMessage());
         }
@@ -1185,6 +1232,7 @@ public class VoiceController {
                 recognizer = SpeechRecognizer.createSpeechRecognizer(context);
             }
             recognizerBusy = true;
+            scheduleRecognizerWatchdog(userInitiated);
             recognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle params) { if (callback != null) callback.onReady(); }
                 @Override public void onBeginningOfSpeech() {}
@@ -1197,6 +1245,7 @@ public class VoiceController {
                     }
                 }
                 @Override public void onError(int error) {
+                    cancelRecognizerWatchdog();
                     recognizerBusy = false;
                     // Recreate recognizer only on fatal engine/busy errors to prevent chime loops
                     if (error == SpeechRecognizer.ERROR_CLIENT
@@ -1215,6 +1264,7 @@ public class VoiceController {
                     }
                 }
                 @Override public void onResults(Bundle results) {
+                    cancelRecognizerWatchdog();
                     recognizerBusy = false;
                     ArrayList<String> list = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     String best = (list != null && !list.isEmpty()) ? list.get(0) : "";
@@ -1245,6 +1295,7 @@ public class VoiceController {
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L);
             recognizer.startListening(intent);
         } catch (Throwable t) {
+            cancelRecognizerWatchdog();
             recognizerBusy = false;
             destroyRecognizerInternal();
             if (callback != null) callback.onError("Mic start failed: " + t.getMessage());
@@ -1254,6 +1305,7 @@ public class VoiceController {
     public void stopListening() { mainHandler.post(this::stopListeningInternal); }
 
     private void stopListeningInternal() {
+        cancelRecognizerWatchdog();
         recognizerBusy = false;
         destroyRecognizerInternal();
     }
@@ -1293,6 +1345,8 @@ public class VoiceController {
     public void release() {
         BUS_LISTENERS.remove(busListener);
         cancelPendingWakeRestart();
+        cancelTtsWatchdog();
+        cancelRecognizerWatchdog();
         if (pendingInitFallbackRunnable != null) {
             mainHandler.removeCallbacks(pendingInitFallbackRunnable);
             pendingInitFallbackRunnable = null;

@@ -73,7 +73,7 @@ public class AndroidBridge {
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.7.3").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.7.4").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
@@ -116,7 +116,7 @@ public class AndroidBridge {
 
     @JavascriptInterface public void syncFirebaseBackupAsync(String payloadJson, int itemCount) {
         new Thread(() -> {
-            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.7.3");
+            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.7.4");
             emitJs("onNativeFirebaseSyncResult", res.toString());
             emitJs("onNativeFirebaseAuthStatus", cloudAuth.getStatusJson().toString());
         }, "TalimFbSync").start();
@@ -270,6 +270,7 @@ public class AndroidBridge {
     @JavascriptInterface public void openNotificationSettings() { device.openNotificationSettings(); }
     @JavascriptInterface public void openNotificationListenerSettings() { device.openNotificationListenerSettings(); }
     @JavascriptInterface public void openBatterySettings() { device.openBatterySettings(); }
+    @JavascriptInterface public void openOemBackgroundSettings() { device.openOemBackgroundSettings(); }
     @JavascriptInterface public void openAlarmSettings() { device.openAlarmSettings(); }
     @JavascriptInterface public void openAppSettings() { device.openAppSettings(); }
     @JavascriptInterface public void openTtsSettings() { device.openTtsSettings(); }
@@ -571,6 +572,20 @@ public class AndroidBridge {
         }
     }
 
+    @JavascriptInterface public void tryDirectScreenActionAsync(String reqId, String naturalCommand) {
+        new Thread(() -> {
+            JSONObject res;
+            try {
+                res = ScreenAgentController.tryDirectAction(device, naturalCommand);
+            } catch (Throwable t) {
+                try { res = new JSONObject().put("handled", false).put("ok", false).put("error", t.getMessage()); }
+                catch (Exception e) { res = new JSONObject(); }
+            }
+            try { res.put("reqId", reqId == null ? "" : reqId); } catch (Exception ignored) {}
+            emitJs("onNativeDirectActionResult", res.toString());
+        }, "TalimDirectAction").start();
+    }
+
     @JavascriptInterface public String performScreenActionJson(String actionJson) {
         try {
             TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
@@ -582,7 +597,8 @@ public class AndroidBridge {
             TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
             boolean guardExempt = type.equals("back") || type.equals("home") || type.equals("recents")
                     || type.equals("notifications") || type.equals("quick_settings")
-                    || type.equals("screenshot") || type.equals("lock") || type.equals("scroll");
+                    || type.equals("screenshot") || type.equals("lock") || type.equals("power_dialog")
+                    || type.equals("scroll") || type.equals("scroll_top") || type.equals("scroll_bottom");
             if (snap.sensitive && !guardExempt) {
                 return new TalimAccessibilityService.ActionResult(false, "guard",
                         "Sensitive screen guard paused action: " + snap.sensitiveReason, true).toJson(type).toString();
@@ -592,10 +608,26 @@ public class AndroidBridge {
                 case "long_click_node": return acc.longClickNodeByIndexDetailed(req.optInt("index", -1)).toJson(type).toString();
                 case "click_text": return acc.clickNodeByTextDetailed(req.optString("text", "")).toJson(type).toString();
                 case "long_click_text": return acc.longClickNodeByTextDetailed(req.optString("text", "")).toJson(type).toString();
+                case "tap_xy": {
+                    float x = (float) req.optDouble("x", -1);
+                    float y = (float) req.optDouble("y", -1);
+                    if (x < 0 || y < 0) return errJson("Invalid tap coordinates.");
+                    boolean ok = acc.tap(x, y);
+                    return new TalimAccessibilityService.ActionResult(ok, "dispatchGesture",
+                            ok ? ("Tapped @(" + (int) x + "," + (int) y + ")") : "Gesture rejected/cancelled", false).toJson(type).toString();
+                }
                 case "scroll": return acc.scrollNodeOrGestureDetailed(req.optString("direction", "down")).toJson(type).toString();
+                case "scroll_top": {
+                    acc.scrollNodeOrGestureDetailed("up");
+                    return acc.scrollNodeOrGestureDetailed("up").toJson(type).toString();
+                }
+                case "scroll_bottom": {
+                    acc.scrollNodeOrGestureDetailed("down");
+                    return acc.scrollNodeOrGestureDetailed("down").toJson(type).toString();
+                }
                 case "type_node": return acc.typeIntoNodeDetailed(req.optInt("index", -1), req.optString("text", "")).toJson(type).toString();
                 case "type": return acc.typeIntoFocusedDetailed(req.optString("text", "")).toJson(type).toString();
-                case "back": case "home": case "recents": case "screenshot": case "notifications": case "quick_settings": case "lock":
+                case "back": case "home": case "recents": case "screenshot": case "notifications": case "quick_settings": case "lock": case "power_dialog":
                     return acc.performGlobalDetailed(type).toJson(type).toString();
                 default: return errJson("Unsupported screen action: " + type);
             }
@@ -624,11 +656,11 @@ public class AndroidBridge {
             String jpeg = null;
             if (screen && TalimAccessibilityService.isRunning()) {
                 TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
-                TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
-                userPayload += "\n\n[LIVE PHONE SCREEN]\n" + snap.compactText;
-                if (snap.elements.size() < 6 && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true)) {
-                    jpeg = acc.captureScreenshotBase64(720, 62);
-                }
+                TalimAccessibilityService.ScreenSnapshot probe = acc.captureScreenSnapshot(false);
+                boolean wantShot = probe.elements.size() < 6 && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true);
+                TalimAccessibilityService.SynchronizedFrame frame = acc.captureSynchronizedFrame(720, 62, wantShot);
+                userPayload += "\n\n[LIVE PHONE SCREEN]\n" + frame.snapshot.compactText;
+                jpeg = frame.jpegBase64;
             }
             gemini.generateStream(sys.toString(), userPayload, history, jpeg, "MINIMAL", 512, mode, new GeminiClient.StreamListener() {
                 @Override public void onChunk(String d, String f) {
@@ -648,26 +680,31 @@ public class AndroidBridge {
         new Thread(() -> {
             TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
             if (acc == null) { emitJs("onNativeScreenSummary", errJson("Accessibility OFF — Control tab se live enable karo.")); return; }
-            TalimAccessibilityService.ScreenSnapshot snap = acc.captureScreenSnapshot();
             boolean wantShot = vision && prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true);
-            String jpeg = wantShot ? acc.captureScreenshotBase64(720, 62) : null;
-            String shotErr = (wantShot && jpeg == null) ? TalimAccessibilityService.getLastScreenshotError() : "";
+            TalimAccessibilityService.SynchronizedFrame frame = acc.captureSynchronizedFrame(720, 62, wantShot);
+            TalimAccessibilityService.ScreenSnapshot snap = frame.snapshot;
+            String jpeg = frame.jpegBase64;
+            String shotErr = wantShot && jpeg == null ? frame.screenshotError : "";
             GeminiClient.GeminiReply r = gemini.readAndExplainScreen(q, snap, jpeg);
             try {
                 if (r.ok) {
                     emitJs("onNativeScreenSummary", new JSONObject().put("ok", true).put("package", snap.packageName)
-                            .put("elementCount", snap.elements.size()).put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
+                            .put("elementCount", snap.elements.size()).put("scrollableCount", snap.scrollableCount)
+                            .put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
                             .put("text", r.text).put("model", r.modelUsed).put("latencyMs", r.latencyMs).put("error", "")
                             .put("screenshotError", shotErr)
+                            .put("snapshotId", snap.snapshotId)
                             .put("usedVision", jpeg != null).toString());
                 } else {
                     String offlineText = OfflineCommandBrain.summarizeSnapshotOffline(snap);
                     emitJs("onNativeScreenSummary", new JSONObject().put("ok", true).put("package", snap.packageName)
-                            .put("elementCount", snap.elements.size()).put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
+                            .put("elementCount", snap.elements.size()).put("scrollableCount", snap.scrollableCount)
+                            .put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
                             .put("text", offlineText + " (AI fallback: " + r.error + ")")
                             .put("model", "offline-core").put("latencyMs", 0).put("error", r.error)
                             .put("offlineFallback", true)
                             .put("screenshotError", shotErr)
+                            .put("snapshotId", snap.snapshotId)
                             .put("usedVision", false).toString());
                 }
             } catch (Exception ignored) {}

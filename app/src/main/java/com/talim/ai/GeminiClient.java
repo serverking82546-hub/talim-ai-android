@@ -454,7 +454,7 @@ public class GeminiClient {
                     .put("tap_text").put("long_click_text").put("tap_xy").put("swipe")
                     .put("scroll_down").put("scroll_up").put("scroll_left").put("scroll_right")
                     .put("open_app").put("back").put("home").put("recents")
-                    .put("notifications").put("quick_settings").put("screenshot").put("enter")
+                    .put("notifications").put("quick_settings").put("screenshot").put("lock").put("enter")
                     .put("wait").put("done").put("ask_user");
             props.put("action", new JSONObject().put("type", "STRING").put("enum", actionEnum));
             props.put("index", new JSONObject().put("type", "INTEGER"));
@@ -478,7 +478,7 @@ public class GeminiClient {
     ) {
         String sys = "You are Talim AI Screen Agent controlling an Android phone via AccessibilityService.\n"
                 + "Return ONLY valid JSON with these fields:\n"
-                + "{\"thought\":\"brief reason\",\"action\":\"tap_node|long_click_node|type_node|type_text|tap_text|long_click_text|tap_xy|swipe|scroll_down|scroll_up|scroll_left|scroll_right|open_app|back|home|recents|notifications|quick_settings|screenshot|enter|wait|done|ask_user\",\"index\":-1,\"text\":\"\",\"x\":0,\"y\":0,\"x2\":0,\"y2\":0,\"reply\":\"short Hinglish status\"}\n"
+                + "{\"thought\":\"brief reason\",\"action\":\"tap_node|long_click_node|type_node|type_text|tap_text|long_click_text|tap_xy|swipe|scroll_down|scroll_up|scroll_left|scroll_right|open_app|back|home|recents|notifications|quick_settings|screenshot|lock|enter|wait|done|ask_user\",\"index\":-1,\"text\":\"\",\"x\":0,\"y\":0,\"x2\":0,\"y2\":0,\"reply\":\"short Hinglish status\"}\n"
                 + "Rules:\n"
                 + "- Prefer tap_node (using [index]) or type_node (index + text) whenever possible.\n"
                 + "- NEVER confirm payments, UPI, OTP, passwords, or account deletion — return action=\"ask_user\".\n"
@@ -488,6 +488,14 @@ public class GeminiClient {
             sb.append("PREVIOUS STEPS:\n");
             int start = Math.max(0, historySteps.size() - 5);
             for (int i = start; i < historySteps.size(); i++) sb.append(i + 1).append(". ").append(historySteps.get(i)).append('\n');
+        }
+        if (snapshot != null) {
+            long ageMs = Math.max(0L, System.currentTimeMillis() - snapshot.capturedAtMs);
+            sb.append("SNAPSHOT META: id=").append(snapshot.snapshotId)
+                    .append(" ageMs=").append(ageMs)
+                    .append(" elements=").append(snapshot.elements.size())
+                    .append(" scrollable=").append(snapshot.scrollableCount)
+                    .append(" visionAttached=").append(jpegBase64 != null && !jpegBase64.isEmpty()).append('\n');
         }
         sb.append("\nLIVE SCREEN:\n").append(snapshot != null ? snapshot.compactText : "(no screen tree)");
         return generateFast(sys, sb.toString(), jpegBase64, "MINIMAL", 1024, true, false, buildScreenActionSchema());
