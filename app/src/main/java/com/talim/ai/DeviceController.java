@@ -192,6 +192,8 @@ public class DeviceController {
         initTorchCallbackSafe();
     }
 
+    public Context getContext() { return context; }
+
     private void initTorchCallbackSafe() {
         if (torchCallbackRegistered) return;
         try {
@@ -589,16 +591,27 @@ public class DeviceController {
             }
 
             if (m.equals("up") || m.equals("raise")) {
-                am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
-                // Nudge one extra step on fine-grained 15-step bars for noticeable voice feedback
-                if (max >= 12) am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0);
-                target = am.getStreamVolume(stream);
+                if (max >= 30) {
+                    int delta = Math.max(1, Math.round(max * 0.10f));
+                    target = Math.min(max, cur + delta);
+                    am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                } else {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                    if (max >= 12) am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0);
+                    target = am.getStreamVolume(stream);
+                }
                 int pct = Math.round((target * 100f) / max);
                 spoken = sName + " volume badha kar " + pct + " percent kar diya.";
             } else if (m.equals("down") || m.equals("lower")) {
-                am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
-                if (max >= 12) am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0);
-                target = am.getStreamVolume(stream);
+                if (max >= 30) {
+                    int delta = Math.max(1, Math.round(max * 0.10f));
+                    target = Math.max(0, cur - delta);
+                    am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+                } else {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                    if (max >= 12) am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0);
+                    target = am.getStreamVolume(stream);
+                }
                 int pct = Math.round((target * 100f) / max);
                 spoken = sName + " volume kam kar ke " + pct + " percent kar diya.";
             } else if (m.equals("full") || m.equals("max")) {

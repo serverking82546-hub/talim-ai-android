@@ -44,39 +44,73 @@ public class DiagnosticEngine {
         this.voicePack = voicePack;
     }
 
+    public static String sanitizeApiKey(String raw) {
+        if (raw == null) return "";
+        String k = raw.replace('\u00A0', ' ').trim();
+        for (int i = 0; i < 3; i++) {
+            String prev = k;
+            if ((k.startsWith("\"") && k.endsWith("\"")) || (k.startsWith("'") && k.endsWith("'"))) {
+                if (k.length() >= 2) k = k.substring(1, k.length() - 1).trim();
+            }
+            // Remove accidental env var prefix or "Bearer " prefix from copy-paste
+            k = k.replaceFirst("(?i)^(?:export\\s+)?(?:GEMINI_API_KEY|GOOGLE_API_KEY)\\s*=\\s*", "").trim();
+            k = k.replaceFirst("(?i)^Bearer\\s+", "").trim();
+            if (k.equals(prev)) break;
+        }
+        return k.replaceAll("\\s+", "");
+    }
+
+    /**
+     * Validates Gemini API keys without rejecting modern Google AI Studio AQ. Auth keys
+     * (default since May 28, 2026) or legacy restricted AIza keys.
+     */
+    public static String[] checkKeyFormat(String raw) {
+        String key = sanitizeApiKey(raw);
+        if (key.isEmpty()) {
+            return new String[]{"Missing", "Google / Gemini API Key missing — onboarding ya Vault me add karo."};
+        }
+        String low = key.toLowerCase(Locale.ROOT);
+        if (low.contains("your") || low.contains("placeholder") || low.contains("demo")
+                || low.contains("paste") || low.contains("xxx") || key.equals("AIza...") || key.equals("AQ...")) {
+            return new String[]{"Format Warning", "API Key placeholder lag rahi hai — real Google AI Studio key (AQ... ya AIza...) daalo."};
+        }
+        if (key.startsWith("Alza")) {
+            return new String[]{"Format Warning", "Typo detected: 'Alza...' (lowercase L) mila — legacy key 'AIza...' (capital I) ya new 'AQ...' hoti hai."};
+        }
+        // Modern Google AI Studio Auth keys start with "AQ." (2026 standard)
+        if (key.startsWith("AQ.")) {
+            if (key.length() < 20) {
+                return new String[]{"Format Warning", "AQ. Auth key adhoori/cut lag rahi hai (" + key.length() + " chars) — Google AI Studio se poori key copy karo."};
+            }
+            return new String[]{"OK", "Modern Google AI Studio Auth key (AQ.…, " + key.length() + " chars)."};
+        }
+        // Legacy restricted Standard keys start with "AIza"
+        if (key.startsWith("AIza")) {
+            if (key.length() < 30) {
+                return new String[]{"Format Warning", "Legacy AIza key adhoori lag rahi hai (" + key.length() + " chars)."};
+            }
+            return new String[]{"OK", "Gemini Standard key format OK (" + key.length() + " chars)."};
+        }
+        // Per Google's Oct 2026 guidance: never hard-reject unknown prefixes if length looks real
+        if (key.length() >= 24) {
+            return new String[]{"OK", "Key saved (" + key.length() + " chars) — tap Scan Now for live API verification."};
+        }
+        return new String[]{"Format Warning", "API Key bahut chhoti hai (" + key.length() + " chars) — Google AI Studio se poori key (AQ.… ya AIza…) copy karo."};
+    }
+
     public JSONObject checkGeminiKey(boolean verifyNetwork) {
         JSONObject out = new JSONObject();
         try {
-            String key = prefs.getGeminiApiKey();
-            if (key == null) key = "";
-            key = key.trim();
-
-            if (key.isEmpty()) {
-                return out.put("status", "Missing").put("ok", false)
-                        .put("detail", "Google / Gemini API Key missing — onboarding ya Vault me add karo.")
-                        .put("fixType", "open_gemini_vault");
-            }
-            String low = key.toLowerCase(Locale.ROOT);
-            if (low.contains("your") || low.contains("placeholder") || low.contains("demo")
-                    || low.contains("paste") || low.contains("xxx") || key.equals("AIza...")) {
-                return out.put("status", "Format Warning").put("ok", false)
-                        .put("detail", "API Key placeholder lag rahi hai — real Google AI Studio key daalo.")
-                        .put("fixType", "open_gemini_vault");
-            }
-            if (key.startsWith("Alza")) {
-                return out.put("status", "Format Warning").put("ok", false)
-                        .put("detail", "Typo detected: 'Alza...' (lowercase L) mila — Gemini key 'AIza...' (capital I) se start hoti hai.")
-                        .put("fixType", "open_gemini_vault");
-            }
-            if (!key.startsWith("AIza") || key.length() < 30) {
-                return out.put("status", "Format Warning").put("ok", false)
-                        .put("detail", "Unusual Gemini key format (expected 'AIza...' ~39 chars).")
+            String key = sanitizeApiKey(prefs.getGeminiApiKey());
+            String[] fmt = checkKeyFormat(key);
+            if (!"OK".equals(fmt[0])) {
+                return out.put("status", fmt[0]).put("ok", false)
+                        .put("detail", fmt[1])
                         .put("fixType", "open_gemini_vault");
             }
 
             if (!verifyNetwork) {
-                return out.put("status", "OK").put("ok", true)
-                        .put("detail", "Gemini API Key format OK (" + key.length() + " chars).");
+                return out.put("status", "OK").put("ok", true).put("detail", fmt[1]);
             }
 
             HttpsURLConnection conn = null;
@@ -93,8 +127,12 @@ public class DiagnosticEngine {
                     return out.put("status", "OK").put("ok", true)
                             .put("detail", "Gemini API Key live verified (HTTP " + code + ", model=" + prefs.getGeminiModel() + ").");
                 } else if (code == 400 || code == 401 || code == 403) {
+                    String errBody = readSnippet(conn);
+                    String hint = errBody.contains("ACCESS_TOKEN_TYPE_UNSUPPORTED")
+                            ? "Google ne key reject ki (ACCESS_TOKEN_TYPE_UNSUPPORTED). AI Studio se fresh key copy karo (bina quotes/spaces) aur naya project try karo."
+                            : ("Gemini API rejected key (HTTP " + code + "): " + errBody);
                     return out.put("status", "Auth Failed").put("ok", false)
-                            .put("detail", "Gemini API rejected key (HTTP " + code + "): " + readSnippet(conn))
+                            .put("detail", hint)
                             .put("fixType", "open_gemini_vault");
                 } else {
                     return out.put("status", "Format Warning").put("ok", false)
@@ -103,7 +141,7 @@ public class DiagnosticEngine {
                 }
             } catch (Throwable t) {
                 return out.put("status", "Unreachable").put("ok", false)
-                        .put("detail", "Format valid, but offline/unreachable: " + t.getMessage())
+                        .put("detail", "Key format OK, offline/unreachable (Offline Core still active!): " + t.getMessage())
                         .put("fixType", "open_gemini_vault");
             } finally {
                 if (conn != null) conn.disconnect();
@@ -142,6 +180,7 @@ public class DiagnosticEngine {
                     .put("hasLocalSnapshot", hasSnap);
             report.put("backup", storage);
             report.put("storage", storage);
+            report.put("offlineCore", OfflineCommandBrain.getStatusJson(device.getContext()));
 
             // 4. Permissions & Live Services
             JSONObject perms = device.getPermissionStatusJson();

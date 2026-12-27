@@ -73,7 +73,7 @@ public class AndroidBridge {
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.7.2").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.7.3").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
@@ -116,7 +116,7 @@ public class AndroidBridge {
 
     @JavascriptInterface public void syncFirebaseBackupAsync(String payloadJson, int itemCount) {
         new Thread(() -> {
-            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.7.2");
+            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.7.3");
             emitJs("onNativeFirebaseSyncResult", res.toString());
             emitJs("onNativeFirebaseAuthStatus", cloudAuth.getStatusJson().toString());
         }, "TalimFbSync").start();
@@ -164,14 +164,15 @@ public class AndroidBridge {
 
     @JavascriptInterface public String saveGeminiApiKey(String rawKey, String model) {
         try {
-            String key = rawKey == null ? "" : rawKey.trim();
-            if (key.isEmpty()) return errJson("API key khali hai.");
-            if (key.startsWith("Alza")) return errJson("Typo: 'Alza...' mila — key 'AIza...' (capital I) se start hoti hai.");
+            String key = DiagnosticEngine.sanitizeApiKey(rawKey);
+            String[] fmt = DiagnosticEngine.checkKeyFormat(key);
+            if ("Missing".equals(fmt[0])) return errJson(fmt[1]);
+            if (key.startsWith("Alza")) return errJson(fmt[1]);
             prefs.putSecret(SecurePrefs.K_GEMINI_KEY, key);
             if (model != null && !model.trim().isEmpty()) prefs.putString(SecurePrefs.K_GEMINI_MODEL, model.trim());
             gemini.warmUpAsync();
             emitJs("onNativeAutoRescan", "\"settings_save\"");
-            return new JSONObject().put("ok", true).put("warning", !key.startsWith("AIza") || key.length() < 30).toString();
+            return new JSONObject().put("ok", true).put("warning", !"OK".equals(fmt[0])).put("message", fmt[1]).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
@@ -285,8 +286,9 @@ public class AndroidBridge {
 
     @JavascriptInterface public String syncConfig(String geminiKey, String model) {
         try {
-            if (geminiKey != null && !geminiKey.trim().isEmpty()) {
-                prefs.putSecret(SecurePrefs.K_GEMINI_KEY, geminiKey.trim());
+            String clean = DiagnosticEngine.sanitizeApiKey(geminiKey);
+            if (!clean.isEmpty()) {
+                prefs.putSecret(SecurePrefs.K_GEMINI_KEY, clean);
             }
             if (model != null && !model.trim().isEmpty()) {
                 prefs.putString(SecurePrefs.K_GEMINI_MODEL, model.trim());
@@ -294,6 +296,16 @@ public class AndroidBridge {
             gemini.warmUpAsync();
             return "{\"ok\":true}";
         } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String getOfflineCoreStatusJson() {
+        try { return OfflineCommandBrain.getStatusJson(activity).toString(); }
+        catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String addOfflineShortcut(String trigger, String action) {
+        try { return OfflineCommandBrain.addCustomShortcut(activity, trigger, action).toString(); }
+        catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
     @JavascriptInterface public String syncConfig(String geminiKey, String model, String ignoredUrl, String ignoredAnonKey) {
@@ -642,11 +654,22 @@ public class AndroidBridge {
             String shotErr = (wantShot && jpeg == null) ? TalimAccessibilityService.getLastScreenshotError() : "";
             GeminiClient.GeminiReply r = gemini.readAndExplainScreen(q, snap, jpeg);
             try {
-                emitJs("onNativeScreenSummary", new JSONObject().put("ok", r.ok).put("package", snap.packageName)
-                        .put("elementCount", snap.elements.size()).put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
-                        .put("text", r.text).put("model", r.modelUsed).put("latencyMs", r.latencyMs).put("error", r.error)
-                        .put("screenshotError", shotErr)
-                        .put("usedVision", jpeg != null).toString());
+                if (r.ok) {
+                    emitJs("onNativeScreenSummary", new JSONObject().put("ok", true).put("package", snap.packageName)
+                            .put("elementCount", snap.elements.size()).put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
+                            .put("text", r.text).put("model", r.modelUsed).put("latencyMs", r.latencyMs).put("error", "")
+                            .put("screenshotError", shotErr)
+                            .put("usedVision", jpeg != null).toString());
+                } else {
+                    String offlineText = OfflineCommandBrain.summarizeSnapshotOffline(snap);
+                    emitJs("onNativeScreenSummary", new JSONObject().put("ok", true).put("package", snap.packageName)
+                            .put("elementCount", snap.elements.size()).put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
+                            .put("text", offlineText + " (AI fallback: " + r.error + ")")
+                            .put("model", "offline-core").put("latencyMs", 0).put("error", r.error)
+                            .put("offlineFallback", true)
+                            .put("screenshotError", shotErr)
+                            .put("usedVision", false).toString());
+                }
             } catch (Exception ignored) {}
         }, "TalimReadScreen").start();
     }

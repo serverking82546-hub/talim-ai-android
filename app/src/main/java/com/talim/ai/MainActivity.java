@@ -81,6 +81,7 @@ public class MainActivity extends Activity {
         cloudAuth = new FirebaseCloudAuthManager(this, prefs);
         agent = new ScreenAgentController(gemini, device, prefs, drive);
         diagnostics = new DiagnosticEngine(prefs, device, drive, voice, voicePack);
+        OfflineCommandBrain.ensureSeeded(this);
 
         gemini.warmUpAsync();
         captureOAuthIntent(getIntent());

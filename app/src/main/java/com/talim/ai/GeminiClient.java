@@ -46,8 +46,8 @@ public class GeminiClient {
 
     private static final String[] FALLBACK_MODELS = {
             "gemini-3.5-flash-lite",
-            "gemini-3.6-flash",
             "gemini-3.8-flash",
+            "gemini-3.6-flash",
             "gemini-helium",
             "gemini-3.1-flash-lite"
     };
@@ -158,9 +158,9 @@ public class GeminiClient {
             String webModeOverride,
             StreamListener listener
     ) {
-        String apiKey = prefs.getGeminiApiKey();
-        if (apiKey == null || apiKey.trim().isEmpty()) {
-            if (listener != null) listener.onError("Gemini API key missing — Profile Vault me key add karo.", false);
+        String apiKey = DiagnosticEngine.sanitizeApiKey(prefs.getGeminiApiKey());
+        if (apiKey.isEmpty()) {
+            if (listener != null) listener.onError("Gemini API key missing — Profile Vault me AQ. ya AIza key add karo.", false);
             return;
         }
         long startNs = System.nanoTime();
@@ -192,7 +192,7 @@ public class GeminiClient {
                 conn.setReadTimeout(READ_TIMEOUT_MS);
                 conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
                 conn.setRequestProperty("Accept", "text/event-stream");
-                conn.setRequestProperty("x-goog-api-key", apiKey.trim());
+                conn.setRequestProperty("x-goog-api-key", apiKey);
                 conn.setRequestProperty("Connection", "keep-alive");
 
                 byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
@@ -205,7 +205,10 @@ public class GeminiClient {
                     lastErr = "HTTP " + code + " on " + model + ": " + errBody;
                     Log.w(TAG, lastErr);
                     if (code == 401 || (code == 400 && errBody.contains("API_KEY_INVALID"))) {
-                        if (listener != null) listener.onError("Gemini API key invalid hai. Vault me key check karo.", false);
+                        String msg = errBody.contains("ACCESS_TOKEN_TYPE_UNSUPPORTED")
+                                ? "Google API auth failed (ACCESS_TOKEN_TYPE_UNSUPPORTED). AI Studio se fresh key copy karo (bina quotes/spaces) aur Vault me save karo."
+                                : "Gemini API key invalid hai. Vault me key check karo (Offline commands abhi bhi chalenge).";
+                        if (listener != null) listener.onError(msg, false);
                         return;
                     }
                     // If grounding tool is rejected on this model/key tier, fetch lightweight live snippets & retry ungrounded!
@@ -306,9 +309,9 @@ public class GeminiClient {
             String systemPrompt, String userPrompt, String jpegBase64,
             String thinkingLevel, int maxTokens, boolean jsonMode, boolean allowLiveWeb, JSONObject responseSchema
     ) {
-        String apiKey = prefs.getGeminiApiKey();
-        if (apiKey == null || apiKey.trim().isEmpty()) {
-            return new GeminiReply(false, false, false, "", "", 0L, "Gemini API key missing — Profile Vault me key add karo.", null);
+        String apiKey = DiagnosticEngine.sanitizeApiKey(prefs.getGeminiApiKey());
+        if (apiKey.isEmpty()) {
+            return new GeminiReply(false, false, false, "", "", 0L, "Gemini API key missing — Profile Vault me AQ. ya AIza key add karo.", null);
         }
         long startNs = System.nanoTime();
         boolean useGrounding = allowLiveWeb && !jsonMode && shouldUseLiveWeb(userPrompt, null)
@@ -340,7 +343,7 @@ public class GeminiClient {
                     conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
                     conn.setReadTimeout(READ_TIMEOUT_MS);
                     conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-                    conn.setRequestProperty("x-goog-api-key", apiKey.trim());
+                    conn.setRequestProperty("x-goog-api-key", apiKey);
 
                     byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
                     conn.setFixedLengthStreamingMode(body.length);
@@ -352,7 +355,10 @@ public class GeminiClient {
                         lastErr = "HTTP " + code + " on " + model + ": " + errBody;
                         Log.w(TAG, lastErr);
                         if (code == 401 || (code == 400 && errBody.contains("API_KEY_INVALID"))) {
-                            return new GeminiReply(false, false, false, "", model, 0L, "Gemini API key invalid hai. Vault me check karo.", null);
+                            String msg = errBody.contains("ACCESS_TOKEN_TYPE_UNSUPPORTED")
+                                    ? "Google API auth failed (ACCESS_TOKEN_TYPE_UNSUPPORTED). AI Studio se fresh key copy karo (bina quotes/spaces)."
+                                    : "Gemini API key invalid hai. Vault me key check karo (Offline commands chalenge).";
+                            return new GeminiReply(false, false, false, "", model, 0L, msg, null);
                         }
                         if (code == 400 && retriesOnSameModel < 2) {
                             String lowErr = errBody.toLowerCase(Locale.ROOT);

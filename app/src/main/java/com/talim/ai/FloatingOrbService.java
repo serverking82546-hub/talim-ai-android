@@ -119,6 +119,7 @@ public class FloatingOrbService extends Service {
         cameraVision = new CameraVisionController(this);
         drive = new DriveBackupManager(this, prefs);
         agent = new ScreenAgentController(gemini, device, prefs, drive);
+        OfflineCommandBrain.ensureSeeded(this);
         try {
             appLargeIcon = BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher);
         } catch (Throwable ignored) {}
@@ -638,8 +639,10 @@ public class FloatingOrbService extends Service {
                 voice.speak(reply.text);
                 drive.appendOrbLog("Read screen: " + snap.packageName, "orb");
             } else {
-                showStatus(reply.error, 6000L);
-                voice.speak(reply.error);
+                String offlineSummary = OfflineCommandBrain.summarizeSnapshotOffline(snap);
+                showStatus(offlineSummary, 8000L);
+                voice.speak(offlineSummary);
+                drive.appendOrbLog("Offline read screen: " + snap.packageName, "orb");
             }
         }, "TalimOrbRead").start();
     }

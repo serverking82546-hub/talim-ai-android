@@ -1192,7 +1192,7 @@
         <div class="input-group">
           <label>Gemini API Key</label>
           <div style="display:flex; gap:6px; align-items:center;">
-            <input type="password" id="onboard-gemini-key" class="glass-input" style="flex:1;" placeholder="AIza..." oninput="liveCheckOnboardKey()" autocomplete="off" />
+            <input type="password" id="onboard-gemini-key" class="glass-input" style="flex:1;" placeholder="AQ.… or AIza…" oninput="liveCheckOnboardKey()" autocomplete="off" />
             <button type="button" class="glass-btn" style="padding:9px 11px; font-size:13px;" onclick="toggleKeyVisibility('onboard-gemini-key', this)" title="Show/Hide key">👁️</button>
           </div>
           <div id="onboard-key-hint" style="font-size:11px; margin-top:5px; color:var(--text-secondary);"></div>
@@ -1202,7 +1202,7 @@
       </div>
 
       <div class="glass" style="padding:13px 15px; font-size:11.5px; color:var(--text-secondary); line-height:1.45;">
-        Tip: Keys start with <code>AIza...</code> (capital <b>I</b>, not lowercase <b>l</b>). You can lock/update your key anytime inside <b>Profile → Gemini API Key Vault</b>.
+        Tip: New Google AI Studio keys start with <code>AQ.…</code> (older keys start with <code>AIza…</code>). Phone &amp; screen commands also work <b>100% offline</b> without a key.
       </div>
     </section>
 
@@ -1487,22 +1487,34 @@
         <div id="screen-read-output" style="margin-top:8px; font-size:12px; line-height:1.45; color:var(--text-primary); display:none; padding:10px; border-radius:12px; background:rgba(0,0,0,0.22); border:1px solid var(--glass-border);"></div>
       </div>
 
-      <!-- Autonomous Gemini Screen Control Agent -->
+      <!-- Autonomous Screen Control Agent + Built-in Offline Core -->
       <div class="glass" style="padding:14px; margin-bottom:14px;">
         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;">
-          <h4 style="font-size:14.5px; font-weight:700;">🤖 AI Screen Control Agent</h4>
+          <h4 style="font-size:14.5px; font-weight:700;">🤖 AI &amp; Offline Screen Control</h4>
           <span class="badge-pill" id="agent-status-badge">Idle</span>
         </div>
+        <div id="offline-core-status" style="font-size:11px; color:#86efac; margin-bottom:7px; padding:6px 9px; border-radius:9px; background:rgba(34,197,94,0.12); border:1px solid rgba(34,197,94,0.3);">
+          ⚡ Offline Core Ready (128+ commands saved inside app — works even without API key / internet!)
+        </div>
         <p style="font-size:11.5px; color:var(--text-secondary); margin-bottom:9px; line-height:1.35;">
-          Example: "YouTube khol ke Lo-fi music search karo" ya "Settings me Wi-Fi kholo". Sensitive payment/OTP steps par ye safe pause karta hai.
+          Example: "YouTube khol ke Lo-fi music search karo", "Settings me Wi-Fi kholo", "Pehla video chalao", "Battery kitni hai". Dusre apps par bol kar chalane ke liye <b>Start Floating Orb</b> ya <b>Talk Mode ON</b> dabao.
         </p>
         <div style="display:flex; gap:8px; margin-bottom:8px;">
           <input type="text" id="agent-goal-input" class="glass-input" placeholder="Batao phone par kya karna hai..." onkeydown="if(event.key==='Enter') runScreenAgentGoal()" />
         </div>
-        <div style="display:flex; gap:8px;">
-          <button class="glass-btn primary" style="flex:1; font-size:12.5px;" onclick="runScreenAgentGoal()">Run Agent</button>
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <button class="glass-btn primary" style="flex:1; font-size:12.5px;" onclick="runScreenAgentGoal()">Run Command</button>
           <button class="glass-btn" style="font-size:12.5px; border-color:rgba(255,77,79,0.6);" onclick="stopScreenAgentGoal()">Stop</button>
           <button class="glass-btn" style="font-size:12.5px;" onclick="showRecentNotifications()">Notifs</button>
+        </div>
+        <div class="cmd-chips" style="margin-bottom:4px;">
+          <button type="button" class="cmd-chip" onclick="processCommand('Settings me Wi-Fi kholo')">📶 Wi-Fi</button>
+          <button type="button" class="cmd-chip" onclick="processCommand('Hotspot settings kholo')">📡 Hotspot</button>
+          <button type="button" class="cmd-chip" onclick="processCommand('volume badhao')">🔊 Vol +10%</button>
+          <button type="button" class="cmd-chip" onclick="processCommand('volume kam')">🔉 Vol −10%</button>
+          <button type="button" class="cmd-chip" onclick="processCommand('battery kitni hai')">🔋 Battery</button>
+          <button type="button" class="cmd-chip" onclick="processCommand('time kya hua')">🕒 Time</button>
+          <button type="button" class="cmd-chip" onclick="processCommand('YouTube khol ke Lo-fi music search karo')">▶ YT Search</button>
         </div>
         <div id="agent-log-box" style="margin-top:8px; display:flex; flex-direction:column; gap:5px;"></div>
       </div>
@@ -1520,6 +1532,7 @@
         <div class="glass ctrl-tile" onclick="runDeviceAction('recents')"><span class="emoji">🗂️</span><span>Recents</span></div>
         <div class="glass ctrl-tile" onclick="runDeviceAction('notifications')"><span class="emoji">🔔</span><span>Notifs Shade</span></div>
         <div class="glass ctrl-tile" onclick="runDeviceAction('screenshot')"><span class="emoji">📸</span><span>Screenshot</span></div>
+        <div class="glass ctrl-tile" onclick="runDeviceAction('lock_screen')"><span class="emoji">🔒</span><span>Lock</span></div>
       </div>
 
       <div class="section-head"><h4>Direct Android Permission Buttons</h4></div>
@@ -1654,7 +1667,7 @@
           <div class="input-group">
             <label>Gemini API Key</label>
             <div style="display:flex; gap:6px; align-items:center;">
-              <input type="password" id="cfg-gemini" class="glass-input" style="flex:1;" placeholder="AIza..." autocomplete="off" />
+              <input type="password" id="cfg-gemini" class="glass-input" style="flex:1;" placeholder="AQ.… or AIza…" autocomplete="off" />
               <button type="button" class="glass-btn" style="padding:9px 11px; font-size:13px;" onclick="toggleKeyVisibility('cfg-gemini', this)" title="Show/Hide key">👁️</button>
             </div>
           </div>
@@ -2492,11 +2505,53 @@
       showToast("Password successfully changed!");
     }
 
-    function saveKeysFromUI() {
-      const key = document.getElementById("cfg-gemini").value.trim();
-      if (key.startsWith("Alza")) {
-        return showToast("Typo: 'Alza...' mila — Gemini key 'AIza...' (capital I) se start hoti hai.");
+    function sanitizeGeminiKeyJS(raw) {
+      let k = String(raw || "").replace(/\u00A0/g, " ").trim();
+      for (let i = 0; i < 3; i++) {
+        const prev = k;
+        if ((k.startsWith('"') && k.endsWith('"')) || (k.startsWith("'") && k.endsWith("'"))) {
+          if (k.length >= 2) k = k.slice(1, -1).trim();
+        }
+        k = k.replace(/^(?:export\s+)?(?:GEMINI_API_KEY|GOOGLE_API_KEY)\s*=\s*/i, "").trim();
+        k = k.replace(/^Bearer\s+/i, "").trim();
+        if (k === prev) break;
       }
+      return k.replace(/\s+/g, "");
+    }
+
+    function validateGeminiKeyJS(raw) {
+      const k = sanitizeGeminiKeyJS(raw);
+      if (!k) return { status: "Missing", detail: "Google / Gemini API Key missing." };
+      const low = k.toLowerCase();
+      if (low.includes("your") || low.includes("placeholder") || low.includes("demo")
+          || low.includes("paste") || low.includes("xxx") || k === "AIza..." || k === "AQ...") {
+        return { status: "Format Warning", detail: "API Key placeholder lag rahi hai — real Google AI Studio key (AQ.… ya AIza…) daalo." };
+      }
+      if (k.startsWith("Alza")) {
+        return { status: "Format Warning", detail: "Typo detected: 'Alza...' (lowercase L) mila — legacy key 'AIza...' (capital I) ya new 'AQ.…' hoti hai." };
+      }
+      if (k.startsWith("AQ.")) {
+        return k.length >= 20
+          ? { status: "OK", detail: "Modern Google AI Studio Auth key (AQ.…, " + k.length + " chars)." }
+          : { status: "Format Warning", detail: "AQ. Auth key adhoori lag rahi hai (" + k.length + " chars)." };
+      }
+      if (k.startsWith("AIza")) {
+        return k.length >= 30
+          ? { status: "OK", detail: "Gemini Standard key format OK (" + k.length + " chars)." }
+          : { status: "Format Warning", detail: "Legacy AIza key adhoori lag rahi hai (" + k.length + " chars)." };
+      }
+      if (k.length >= 24) {
+        return { status: "OK", detail: "Key format accepted (" + k.length + " chars) — Scan Now se live verify karo." };
+      }
+      return { status: "Format Warning", detail: "API Key bahut chhoti hai (" + k.length + " chars) — poori AQ.… ya AIza… key copy karo." };
+    }
+
+    function saveKeysFromUI() {
+      const raw = document.getElementById("cfg-gemini").value;
+      const key = sanitizeGeminiKeyJS(raw);
+      document.getElementById("cfg-gemini").value = key;
+      const chk = validateGeminiKeyJS(key);
+      if (key.startsWith("Alza")) return showToast(chk.detail);
       TALIM_CONFIG.GEMINI_API_KEY = key;
       if (key) window._nativeHasGeminiKey = true;
       const mEl = document.getElementById("cfg-gemini-model");
@@ -2505,11 +2560,13 @@
         GEMINI_API_KEY: TALIM_CONFIG.GEMINI_API_KEY,
         GEMINI_MODEL: TALIM_CONFIG.GEMINI_MODEL
       }));
-      if (window.AndroidBridge && window.AndroidBridge.syncConfig) {
+      if (window.AndroidBridge && window.AndroidBridge.saveGeminiApiKey && key) {
+        try { window.AndroidBridge.saveGeminiApiKey(key, TALIM_CONFIG.GEMINI_MODEL); } catch (e) {}
+      } else if (window.AndroidBridge && window.AndroidBridge.syncConfig) {
         window.AndroidBridge.syncConfig(TALIM_CONFIG.GEMINI_API_KEY, TALIM_CONFIG.GEMINI_MODEL);
       }
       scheduleLocalAndDriveBackup("model_pref");
-      showToast("Gemini API key encrypted in Android Keystore!");
+      showToast(chk.status === "OK" ? "Gemini API key encrypted & saved! (" + chk.detail + ")" : chk.detail);
       scheduleAutoRescan("settings_save");
     }
 
@@ -3653,13 +3710,17 @@
 
       // Honest browser-mode format scan (never fakes Android Connected or OK!)
       const issues = [];
-      const gk = (TALIM_CONFIG.GEMINI_API_KEY || "").trim();
-      if (!gk) {
-        issues.push({ category: "API Key", status: "Missing", severity: "error", label: "Gemini API Key missing.", fixType: "open_gemini_vault", fixLabel: "Fix Key" });
-      } else if (gk.startsWith("Alza")) {
-        issues.push({ category: "API Key", status: "Format Warning", severity: "error", label: "Typo detected: 'Alza...' (lowercase L) instead of 'AIza...' (capital I).", fixType: "open_gemini_vault", fixLabel: "Fix Key" });
-      } else if (!gk.startsWith("AIza") || gk.length < 30) {
-        issues.push({ category: "API Key", status: "Format Warning", severity: "warning", label: "Unusual Gemini key format (expected AIza...).", fixType: "open_gemini_vault", fixLabel: "Fix Key" });
+      const gk = sanitizeGeminiKeyJS(TALIM_CONFIG.GEMINI_API_KEY || "");
+      const gChk = validateGeminiKeyJS(gk);
+      if (gChk.status !== "OK") {
+        issues.push({
+          category: "API Key",
+          status: gChk.status,
+          severity: gChk.status === "Missing" ? "error" : "warning",
+          label: gChk.detail,
+          fixType: "open_gemini_vault",
+          fixLabel: "Fix Key"
+        });
       }
       // Local-first backup needs no Supabase credentials!
       issues.push({ category: "Bridge", status: "Browser Mode", severity: "warning", label: "Native AndroidBridge not attached — install the APK for live Accessibility & TTS Pack checks.", fixType: "", fixLabel: "APK Only" });
@@ -3762,6 +3823,15 @@
           } else {
             micBanner.style.display = s.microphone === false ? "block" : "none";
           }
+        }
+        if (window.AndroidBridge.getOfflineCoreStatusJson) {
+          try {
+            const oc = JSON.parse(window.AndroidBridge.getOfflineCoreStatusJson());
+            const ocEl = document.getElementById("offline-core-status");
+            if (ocEl && oc && oc.ok) {
+              ocEl.textContent = `⚡ Offline Core v${oc.version || 173} Active · ${oc.commandCount || 128}+ commands · ${oc.settingsCount || 24} Settings · ${oc.customCount || 0} custom · Saved in ${oc.storagePath || "files/core/offline_commands.json"}`;
+            }
+          } catch (e) {}
         }
         if (window.AndroidBridge.getFirebaseAuthStatusJson) {
           try { updateFirebaseAuthUI(JSON.parse(window.AndroidBridge.getFirebaseAuthStatusJson())); } catch (e) {}
@@ -3954,13 +4024,13 @@
 
     // ---- API-Key-Only Onboarding & Terms Disclosure ----
     function liveCheckOnboardKey() {
-      const k = (document.getElementById("onboard-gemini-key")?.value || "").trim();
+      const k = sanitizeGeminiKeyJS(document.getElementById("onboard-gemini-key")?.value || "");
       const hint = document.getElementById("onboard-key-hint");
       if (!hint) return;
       if (!k) { hint.textContent = ""; return; }
-      if (k.startsWith("Alza")) { hint.textContent = "⚠️ Typo: 'Alza...' mila — capital I se 'AIza...' likho."; hint.style.color = "#fbbf24"; return; }
-      if (!k.startsWith("AIza") || k.length < 30) { hint.textContent = "⚠️ Key usually starts with 'AIza...' (~39 chars)."; hint.style.color = "#fbbf24"; return; }
-      hint.textContent = "✓ Key format looks good!"; hint.style.color = "#86efac";
+      const chk = validateGeminiKeyJS(k);
+      hint.textContent = (chk.status === "OK" ? "✓ " : "⚠️ ") + chk.detail;
+      hint.style.color = chk.status === "OK" ? "#86efac" : "#fbbf24";
     }
 
     function toggleKeyVisibility(inputId, btn) {
@@ -3993,9 +4063,12 @@
     }
 
     function completeApiKeyOnboarding() {
-      const k = (document.getElementById("onboard-gemini-key")?.value || "").trim();
+      const inp = document.getElementById("onboard-gemini-key");
+      const k = sanitizeGeminiKeyJS(inp?.value || "");
+      if (inp) inp.value = k;
       if (!k) return showToast("Google / Gemini API key enter karo.");
-      if (k.startsWith("Alza")) return showToast("Typo detected: 'Alza...' ki jagah 'AIza...' (capital I) daalo.");
+      const chk = validateGeminiKeyJS(k);
+      if (k.startsWith("Alza")) return showToast(chk.detail);
       TALIM_CONFIG.GEMINI_API_KEY = k;
       window._nativeHasGeminiKey = true;
       localStorage.setItem("talim_ai_keys_v1", JSON.stringify({
@@ -4011,7 +4084,7 @@
       renderProfile();
       window.refreshNativeStatus && window.refreshNativeStatus();
       goScreen("screen-perm-setup");
-      showToast("Gemini API key encrypted & saved ✓");
+      showToast(chk.status === "OK" ? "Gemini API key encrypted & saved ✓" : ("Saved with note: " + chk.detail));
     }
 
     function skipApiKeyOnboarding() {

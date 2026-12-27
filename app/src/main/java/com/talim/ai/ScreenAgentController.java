@@ -118,11 +118,25 @@ public class ScreenAgentController {
                 }
             }
 
-            // 1. Multi-step compound goals -> hand off to Gemini ScreenAgent loop
+            // 0.5. Built-in Offline Core Command Brain (Settings, YouTube/Google/Maps/PlayStore macros,
+            //      Battery/Time/Date/Clipboard, Alarm/Timer/Call, Lock/Power, Scroll Top/Bottom,
+            //      Ordinal Taps & Common Buttons — ZERO internet or API key required!)
+            if (device != null) {
+                JSONObject offline = OfflineCommandBrain.tryExecuteOffline(device.getContext(), device, text);
+                if (offline.optBoolean("handled", false)) {
+                    String redir = offline.optString("redirectCommand", "").trim();
+                    if (!redir.isEmpty()) {
+                        return tryDirectAction(device, redir);
+                    }
+                    return offline;
+                }
+            }
+
+            // 1. Multi-step compound goals -> hand off to Gemini ScreenAgent loop (only if offline macros didn't handle it)
             if (q.contains("khol ke") || q.contains("open and ") || q.contains("me ja ke")
                     || q.contains("me jakar") || q.contains("search ") || q.contains("dhoondho")
                     || q.contains("dhundo") || q.contains("bhejo")) {
-                // If it starts with app launch ("YouTube khol ke search lo-fi"), launch app first and pass followUpGoal!
+                // If it starts with app launch ("YouTube khol ke ..."), launch app first and pass followUpGoal!
                 JSONObject launch = device != null ? device.launchAppByVoice(text) : new JSONObject();
                 if (launch.optBoolean("isLaunch", false)) {
                     launch.put("handled", true);
@@ -282,16 +296,29 @@ public class ScreenAgentController {
             if (callback != null) callback.onFinished(false, "Goal khali hai.");
             return;
         }
-        if (!TalimAccessibilityService.isRunning()) {
-            if (callback != null) callback.onFinished(false, "Accessibility (Screen Control) live connected nahi hai — Control tab se enable karo.");
-            return;
-        }
         if (running.getAndSet(true)) {
             if (callback != null) callback.onFinished(false, "Ek screen task pehle se chal raha hai. Pehle Stop karo.");
             return;
         }
 
         worker = new Thread(() -> {
+            // 0. Try zero-latency offline core command brain FIRST (works even with no API key / offline / Accessibility off for device actions!)
+            try {
+                JSONObject direct = tryDirectAction(device, goal);
+                if (direct.optBoolean("handled", false)) {
+                    boolean ok = direct.optBoolean("ok", false);
+                    String spoken = direct.optString("spoken", ok ? "Done (offline core)." : direct.optString("reason", direct.optString("error", "Blocked")));
+                    if (callback != null) callback.onStep(1, direct.optString("action", "offline_core"), spoken, 0L);
+                    drive.appendOrbLog("[Offline Core] " + goal + " -> " + spoken, "agent");
+                    finish(callback, ok, spoken);
+                    return;
+                }
+            } catch (Throwable ignored) {}
+
+            if (!TalimAccessibilityService.isRunning()) {
+                finish(callback, false, "Accessibility (Screen Control) live connected nahi hai — Control tab se enable karo.");
+                return;
+            }
             List<String> stepHistory = new ArrayList<>();
             boolean prevStepFailed = false;
             try {
