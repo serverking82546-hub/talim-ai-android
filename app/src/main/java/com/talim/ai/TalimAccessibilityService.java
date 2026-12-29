@@ -1284,11 +1284,23 @@ public class TalimAccessibilityService extends AccessibilityService {
                     if (partial == null) partial = m;
                 }
                 AccessibilityNodeInfo chosen = exact != null ? exact : partial;
-                if (chosen != null && tryPerformActionUpwards(chosen, actionId, isClick)) {
+                if (chosen != null) {
                     String lbl = chosen.getText() != null ? chosen.getText().toString().trim()
                             : (chosen.getContentDescription() != null ? chosen.getContentDescription().toString().trim() : q);
-                    Log.i(TAG, actionLabel + " succeeded via findAccessibilityNodeInfosByText on '" + lbl + "'");
-                    return new ActionResult(true, actionLabel, "Clicked '" + truncate(lbl, 40) + "'", false);
+                    if (tryPerformActionUpwards(chosen, actionId, isClick)) {
+                        Log.i(TAG, actionLabel + " succeeded via findAccessibilityNodeInfosByText on '" + lbl + "'");
+                        return new ActionResult(true, actionLabel, "Clicked '" + truncate(lbl, 40) + "'", false);
+                    }
+                    // Real-world Compose/React Native/Instagram/WebView fallback: tap the node's screen center directly!
+                    Rect r = new Rect();
+                    chosen.getBoundsInScreen(r);
+                    if (r.width() > 4 && r.height() > 4 && hasCapability(AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES)) {
+                        boolean gOk = isClick ? tap(r.centerX(), r.centerY()) : longPress(r.centerX(), r.centerY(), 680L);
+                        if (gOk) {
+                            Log.i(TAG, actionLabel + " fell back to 150ms gesture tap on '" + lbl + "' @(" + r.centerX() + "," + r.centerY() + ")");
+                            return new ActionResult(true, "dispatchGesture", "Tapped '" + truncate(lbl, 40) + "' @(" + r.centerX() + "," + r.centerY() + ")", false);
+                        }
+                    }
                 }
             }
         }
@@ -1301,9 +1313,19 @@ public class TalimAccessibilityService extends AccessibilityService {
         if (semanticKey != null) {
             for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
                 AccessibilityNodeInfo sem = findSemanticControlNode(root, semanticKey);
-                if (sem != null && !sem.isPassword() && tryPerformActionUpwards(sem, actionId, isClick)) {
-                    Log.i(TAG, actionLabel + " succeeded via semantic match for '" + semanticKey + "'");
-                    return new ActionResult(true, actionLabel, "Tapped " + semanticKey + " box", false);
+                if (sem != null && !sem.isPassword()) {
+                    if (tryPerformActionUpwards(sem, actionId, isClick)) {
+                        Log.i(TAG, actionLabel + " succeeded via semantic match for '" + semanticKey + "'");
+                        return new ActionResult(true, actionLabel, "Tapped " + semanticKey + " box", false);
+                    }
+                    Rect r = new Rect();
+                    sem.getBoundsInScreen(r);
+                    if (r.width() > 4 && r.height() > 4 && hasCapability(AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES)) {
+                        boolean gOk = isClick ? tap(r.centerX(), r.centerY()) : longPress(r.centerX(), r.centerY(), 680L);
+                        if (gOk) {
+                            return new ActionResult(true, "dispatchGesture", "Tapped " + semanticKey + " box @(" + r.centerX() + "," + r.centerY() + ")", false);
+                        }
+                    }
                 }
             }
         }
@@ -1471,6 +1493,18 @@ public class TalimAccessibilityService extends AccessibilityService {
         return typeIntoFocusedDetailed(text);
     }
 
+    public ActionResult waitForEditableAndType(String text, long maxWaitMs) {
+        long deadline = System.currentTimeMillis() + Math.max(300L, maxWaitMs);
+        while (true) {
+            ActionResult res = typeIntoFocusedDetailed(text);
+            if (res.ok || res.sensitiveBlocked || System.currentTimeMillis() >= deadline) {
+                return res;
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) return res;
+            try { Thread.sleep(150L); } catch (InterruptedException ignored) { return res; }
+        }
+    }
+
     public ActionResult typeIntoFocusedDetailed(String text) {
         if (text == null) return new ActionResult(false, "none", "Null text", false);
         for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
@@ -1488,11 +1522,11 @@ public class TalimAccessibilityService extends AccessibilityService {
         target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
 
         // Primary zero-setup channel on Android 13+: AccessibilityService.getInputMethod()
-        // Never double-types if the editor returns a non-null buffer mismatch.
+        // Never double-types if the editor holds non-empty mismatched text; falls back only on null OR empty ignored commit.
         if (Looper.myLooper() != Looper.getMainLooper() && A11yIme.isApiSupported()) {
             String readBack = A11yIme.replace(this, text);
-            if (readBack != null) {
-                if (readBack.equals(text)) {
+            if (readBack != null && !readBack.isEmpty()) {
+                if (readBack.equals(text) || readBack.trim().equals(text.trim())) {
                     recordActionStatus(true, A11yIme.VIA, "Typed & verified via Accessibility IME");
                     return new ActionResult(true, A11yIme.VIA, "Text entered & verified via Accessibility IME", false, true);
                 }
@@ -1505,6 +1539,7 @@ public class TalimAccessibilityService extends AccessibilityService {
         Bundle args = new Bundle();
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
         if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            recordActionStatus(true, "ACTION_SET_TEXT", "Text entered directly");
             return new ActionResult(true, "ACTION_SET_TEXT", "Text entered directly into input", false);
         }
         try {
@@ -1512,10 +1547,12 @@ public class TalimAccessibilityService extends AccessibilityService {
             if (cm != null) {
                 cm.setPrimaryClip(ClipData.newPlainText("talim", text));
                 if (target.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
+                    recordActionStatus(true, "ACTION_PASTE", "Text pasted via clipboard fallback");
                     return new ActionResult(true, "ACTION_PASTE", "Text pasted via clipboard fallback", false);
                 }
             }
         } catch (Throwable ignored) {}
+        recordActionStatus(false, "ACTION_SET_TEXT", "Field rejected A11y IME, ACTION_SET_TEXT & ACTION_PASTE");
         return new ActionResult(false, "ACTION_SET_TEXT", "Target field rejected A11y IME, ACTION_SET_TEXT & ACTION_PASTE", false);
     }
 
@@ -1664,7 +1701,7 @@ public class TalimAccessibilityService extends AccessibilityService {
                 .addStroke(new GestureDescription.StrokeDescription(path, 0, safeDur))
                 .build();
 
-        Handler cbHandler = gestureHandler != null ? gestureHandler : mainHandler;
+        Handler cbHandler = (gestureHandler != null && gestureThread != null && gestureThread.isAlive()) ? gestureHandler : mainHandler;
         // Avoid deadlocking if called on main looper, while still logging completion/cancellation!
         if (Looper.myLooper() == Looper.getMainLooper()) {
             boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {

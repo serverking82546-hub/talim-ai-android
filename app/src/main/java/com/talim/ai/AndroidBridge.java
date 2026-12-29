@@ -73,7 +73,7 @@ public class AndroidBridge {
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.9.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.9.1").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
@@ -163,7 +163,7 @@ public class AndroidBridge {
 
     @JavascriptInterface public void syncFirebaseBackupAsync(String payloadJson, int itemCount) {
         new Thread(() -> {
-            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.9.0");
+            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.9.1");
             emitJs("onNativeFirebaseSyncResult", res.toString());
             emitJs("onNativeFirebaseAuthStatus", cloudAuth.getStatusJson().toString());
         }, "TalimFbSync").start();

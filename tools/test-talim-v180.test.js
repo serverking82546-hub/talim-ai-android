@@ -57,7 +57,7 @@ test("v1.8.0 A11yIme, overlay guards (shotGuard/gestureGuard), 150ms tap duratio
   assert.match(gemini, /"tap_aim"/);
 
   const bridge = read("app/src/main/java/com/talim/ai/AndroidBridge.java");
-  assert.match(bridge, /"version",\s*"1\.(8\.0|9\.0)"/);
+  assert.match(bridge, /"version",\s*"1\.(8\.0|9\.0|9\.1)"/);
   assert.match(bridge, /public String tapAimJson\(/);
   assert.match(bridge, /public String zoomScreenRegionJson\(/);
   assert.match(bridge, /public String getA11yImeStatusJson\(/);

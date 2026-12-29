@@ -187,10 +187,14 @@ public final class ScreenControlManager {
                     if (acc == null) return needAcc(out, "type");
                     if ("focus_search".equals(cmd.extra)) {
                         acc.clickNodeByTextDetailed("search");
-                        try { Thread.sleep(280L); } catch (InterruptedException ignored) {}
+                        TalimAccessibilityService.ActionResult r = acc.waitForEditableAndType(cmd.text, 1400L);
+                        return r.toJson("type").put("handled", true)
+                                .put("spoken", r.ok ? ("Typed: " + cmd.text) : (r.sensitiveBlocked ? "Safety guard: " + r.reason : "Type fail: " + r.reason));
                     } else if ("focus_message".equals(cmd.extra)) {
                         acc.clickNodeByTextDetailed("message");
-                        try { Thread.sleep(280L); } catch (InterruptedException ignored) {}
+                        TalimAccessibilityService.ActionResult r = acc.waitForEditableAndType(cmd.text, 1400L);
+                        return r.toJson("type").put("handled", true)
+                                .put("spoken", r.ok ? ("Typed: " + cmd.text) : (r.sensitiveBlocked ? "Safety guard: " + r.reason : "Type fail: " + r.reason));
                     }
                     TalimAccessibilityService.ActionResult r = acc.typeIntoFocusedDetailed(cmd.text);
                     return r.toJson("type").put("handled", true)
@@ -234,11 +238,8 @@ public final class ScreenControlManager {
                 }
                 case SEARCH_IN_APP: {
                     if (acc == null) return needAcc(out, "search_in_app");
-                    TalimAccessibilityService.ActionResult openS = acc.clickNodeByTextDetailed("search");
-                    if (openS.ok) {
-                        try { Thread.sleep(280L); } catch (InterruptedException ignored) {}
-                    }
-                    TalimAccessibilityService.ActionResult typed = acc.typeIntoFocusedDetailed(cmd.target);
+                    acc.clickNodeByTextDetailed("search");
+                    TalimAccessibilityService.ActionResult typed = acc.waitForEditableAndType(cmd.target, 1400L);
                     if (typed.ok) {
                         try { Thread.sleep(160L); } catch (InterruptedException ignored) {}
                         acc.pressEnterOnFocused();

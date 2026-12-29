@@ -76,11 +76,8 @@ public final class InstagramAutomation {
                 }
                 return acc.typeIntoFocusedDetailed(textArg.trim());
             case "search_account": {
-                TalimAccessibilityService.ActionResult openS = clickAny(acc, "Search and explore", "Search");
-                if (openS.ok) {
-                    try { Thread.sleep(350L); } catch (InterruptedException ignored) {}
-                }
-                TalimAccessibilityService.ActionResult typed = acc.typeIntoFocusedDetailed(textArg == null ? "" : textArg.trim());
+                clickAny(acc, "Search and explore", "Search");
+                TalimAccessibilityService.ActionResult typed = acc.waitForEditableAndType(textArg == null ? "" : textArg.trim(), 1400L);
                 if (typed.ok) {
                     try { Thread.sleep(200L); } catch (InterruptedException ignored) {}
                     acc.pressEnterOnFocused();

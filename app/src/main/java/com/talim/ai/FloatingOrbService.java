@@ -370,8 +370,9 @@ public class FloatingOrbService extends Service {
             startCallTimer();
             updateTalkChipUI();
             updateOrbStateRing();
-            showStatus("🎙️ LIVE VOICE SESSION — bolo 'open youtube', 'volume badhao'...", 5500L);
-            voice.speak("Talk mode on hai. Boliye kya karna hai.");
+            showStatus("🎙️ Sun raha hoon! Bolo 'YouTube kholo', 'scroll down', 'type hello'...", 6000L);
+            // IMPORTANT: Do NOT call voice.speak() here — it would trigger onSpeechBegan() -> stopListening()
+            // and cancel the SpeechRecognizer 5ms after starting Talk Mode!
         } else {
             endConversationAndRelease();
         }

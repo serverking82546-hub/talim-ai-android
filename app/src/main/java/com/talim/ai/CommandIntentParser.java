@@ -146,11 +146,11 @@ public final class CommandIntentParser {
     );
 
     private static final Pattern SEARCH_BOX_TYPE_1 = Pattern.compile(
-            "^(?:search\\s+(?:box|bar|field)|input\\s+(?:box|field)|text\\s+(?:box|field)|message\\s+(?:box|field))\\s+(?:mein|me|mai|pe|par|in)\\s+[\"']?(.+?)[\"']?\\s+(?:likho|likh\\s+do|type\\s+karo|enter\\s+karo|daalo|dalo|likh)$",
+            "^(?:search\\s*(?:box|bar|field)?|input\\s*(?:box|field)?|text\\s*(?:box|field)?|message\\s*(?:box|field)?|सर्च\\s*(?:बॉक्स|बार)?|मैसेज\\s*(?:बॉक्स)?)\\s*(?:mein|me|mai|pe|par|in|में|पर|पे)\\s+[\"']?(.+?)[\"']?\\s+(?:likho|likh\\s+do|type\\s+karo|type|enter\\s+karo|daalo|dalo|likh|search\\s+karo|लिखो|लिख\\s+दो|टाइप\\s+करो|डालो|लिख)$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
     private static final Pattern SEARCH_BOX_TYPE_2 = Pattern.compile(
-            "^(?:type|write|likho|enter)\\s+[\"']?(.+?)[\"']?\\s+(?:in|into|mein|me|mai)\\s+(?:the\\s+)?(search\\s+(?:box|bar|field)|input\\s+(?:box|field)|message\\s+(?:box|field)|caption|comment)$",
+            "^(?:type|write|likho|enter|लिखो|टाइप\\s+करो)\\s+[\"']?(.+?)[\"']?\\s+(?:in|into|mein|me|mai|में)\\s+(?:the\\s+)?(search\\s*(?:box|bar|field)?|input\\s*(?:box|field)?|message\\s*(?:box|field)?|caption|comment|सर्च\\s*(?:बॉक्स|बार)?)$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
 
@@ -160,6 +160,49 @@ public final class CommandIntentParser {
     );
 
     private CommandIntentParser() {}
+
+    /**
+     * Normalizes Google hi-IN SpeechRecognizer Devanagari keywords into Hinglish intent tokens
+     * so real spoken commands ("यूट्यूब खोलो", "नीचे स्क्रोल करो", "टच करो", "सर्च बॉक्स में हेलो लिखो")
+     * match reliably. Preserves original Unicode payload text separately for typing commands.
+     */
+    public static String normalizeHindiSttKeywords(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        s = s.replace("यूट्यूब", "youtube").replace("यू ट्यूब", "youtube")
+             .replace("इंस्टाग्राम", "instagram").replace("इंस्टा", "instagram")
+             .replace("व्हाट्सएप", "whatsapp").replace("वाट्सएप", "whatsapp").replace("व्हाट्स ऐप", "whatsapp")
+             .replace("फेसबुक", "facebook").replace("टेलीग्राम", "telegram").replace("क्रोम", "chrome")
+             .replace("कैमरा", "camera").replace("केमरा", "camera").replace("गैलरी", "gallery")
+             .replace("प्ले स्टोर", "play store").replace("सेटिंग्स", "settings").replace("सेटिंग", "settings")
+             .replace("स्क्रॉल", "scroll").replace("स्क्रोल", "scroll")
+             .replace("स्वाइप", "swipe").replace("डाउन", "down").replace("अप", "up")
+             .replace("नीचे", "neeche").replace("ऊपर", "upar")
+             .replace("बाईं तरफ", "left").replace("दाईं तरफ", "right").replace("बाएं", "left").replace("दाएं", "right")
+             .replace("लेफ्ट", "left").replace("राइट", "right")
+             .replace("बैक", "back").replace("पीछे", "back").replace("वापस", "back")
+             .replace("होम स्क्रीन", "home screen").replace("होम", "home")
+             .replace("रीसेंट", "recents").replace("रिसेंट", "recents")
+             .replace("स्क्रीनशॉट", "screenshot").replace("स्क्रीन", "screen")
+             .replace("सर्च बॉक्स", "search box").replace("सर्च बार", "search bar").replace("सर्च", "search")
+             .replace("बॉक्स", "box").replace("बटन", "button").replace("फ़ोटो", "photo").replace("फोटो", "photo")
+             .replace("खोल दो", "kholo").replace("खोलो", "kholo").replace("ओपन करो", "open karo").replace("ओपन", "open")
+             .replace("चलाओ", "chalao").replace("बंद करो", "band karo")
+             .replace("टाइप करो", "type karo").replace("टाइप", "type")
+             .replace("लिख दो", "likho").replace("लिखो", "likho")
+             .replace("टच करो", "tap karo").replace("टच", "tap")
+             .replace("टैप करो", "tap karo").replace("टैप", "tap")
+             .replace("क्लिक करो", "click karo").replace("क्लिक", "click")
+             .replace("दबा दो", "dabao").replace("दबाओ", "dabao")
+             .replace("एंटर", "enter").replace("में", "mein").replace("पर", "par").replace("पे", "pe")
+             .replace("करो", "karo").replace("जाओ", "jao").replace("थोड़ा", "thoda").replace("थोडा", "thoda")
+             .replace("वॉल्यूम", "volume").replace("आवाज़", "volume").replace("आवाज", "volume")
+             .replace("बढ़ाओ", "badhao").replace("बढ़ा", "badha").replace("कम", "kam")
+             .replace("टॉर्च", "torch").replace("फ्लैशलाइट", "flashlight").replace("जलाओ", "on")
+             .replace("रील्स", "reels").replace("प्रोफाइल", "profile").replace("कमेंट्स", "comments");
+        return s.replaceAll("^(?:zara|jara|ek\\s+baar|bhai|yaar|arey|please|जरा|भाई|यार)\\s+", "")
+                .replaceAll("\\s+", " ").trim();
+    }
 
     public static String stripWakePrefix(String raw) {
         if (raw == null) return "";
@@ -181,7 +224,7 @@ public final class CommandIntentParser {
         if (stripped.isEmpty()) return Collections.emptyList();
 
         // Keep single sentences with "kholo" + comma chains, but preserve direct typing payloads verbatim
-        String low = stripped.toLowerCase(Locale.ROOT);
+        String low = normalizeHindiSttKeywords(stripped).toLowerCase(Locale.ROOT);
         boolean isSimpleType = low.matches("^(?:type|likho|insert|append|replace)\\s+.*") && !low.contains(",") && !low.contains(" aur ");
         if (isSimpleType) {
             return Collections.singletonList(parseSingle(stripped));
@@ -229,8 +272,29 @@ public final class CommandIntentParser {
 
     /** Parses a single atomic natural command in Hindi, Devanagari, Hinglish, or English. */
     public static ParsedCommand parseSingle(String rawInput) {
-        String raw = stripWakePrefix(rawInput).replaceAll("[.!?।]+$", "").trim();
-        if (raw.isEmpty()) return ParsedCommand.simple(IntentType.UNKNOWN, "");
+        String rawOrig = stripWakePrefix(rawInput).replaceAll("[.!?।]+$", "").trim();
+        if (rawOrig.isEmpty()) return ParsedCommand.simple(IntentType.UNKNOWN, "");
+        // Preserve original Unicode typing payload on rawOrig while matching intents against normalized Hinglish/ASCII tokens
+        Matcher origSbt1 = SEARCH_BOX_TYPE_1.matcher(rawOrig);
+        if (origSbt1.matches()) {
+            return new ParsedCommand(IntentType.TYPE_TEXT, rawOrig, "search", origSbt1.group(1).trim(), "focus_search", "", false, false, "");
+        }
+        Matcher origSbt2 = SEARCH_BOX_TYPE_2.matcher(rawOrig);
+        if (origSbt2.matches()) {
+            String field = origSbt2.group(2).toLowerCase(Locale.ROOT);
+            String focus = (field.contains("search") || field.contains("सर्च")) ? "focus_search" : (field.contains("message") ? "focus_message" : "");
+            return new ParsedCommand(IntentType.TYPE_TEXT, rawOrig, field, origSbt2.group(1).trim(), focus, "", false, false, "");
+        }
+        Matcher origTypePre = Pattern.compile("^(?:टाइप\\s+करो|लिखो|लिख\\s+दो)\\s+[\"']?(.+?)[\"']?$", Pattern.UNICODE_CASE).matcher(rawOrig);
+        if (origTypePre.matches()) {
+            return new ParsedCommand(IntentType.TYPE_TEXT, rawOrig, "", origTypePre.group(1).trim(), "", "", false, false, "");
+        }
+        Matcher origTypeSfx = Pattern.compile("^[\"']?(.+?)[\"']?\\s+(?:टाइप\\s+करो|लिखो|लिख\\s+दो)$", Pattern.UNICODE_CASE).matcher(rawOrig);
+        if (origTypeSfx.matches() && !origTypeSfx.group(1).matches(".*(सर्च\\s*बॉक्स|में|पर).*")) {
+            return new ParsedCommand(IntentType.TYPE_TEXT, rawOrig, "", origTypeSfx.group(1).trim(), "", "", false, false, "");
+        }
+
+        String raw = normalizeHindiSttKeywords(rawOrig);
         String q = raw.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
 
         // 0. Emergency Stop & Automation Resume & Confirmation & Listening controls
@@ -290,11 +354,11 @@ public final class CommandIntentParser {
             return new ParsedCommand(IntentType.ZOOM_AIM, raw, "", "", "CENTER", "center", false, false, "");
         }
         if (q.matches(".*(screen\\s+ke\\s+(?:center|centre|beech|middle)|center\\s+of\\s+(?:the\\s+)?screen).*")
-                && q.matches(".*(tap|click|press|dabao|daba|क्लिक|टैप).*")) {
+                && q.matches(".*(tap|click|touch|press|dabao|daba|क्लिक|टैप).*")) {
             return ParsedCommand.simple(IntentType.TAP_CENTER, raw);
         }
         if (q.matches(".*\\b[A-Ha-h](?:1[0-2]|[1-9])\\b.*")
-                && q.matches(".*\\b(tap|click|press|hit|dabao|daba\\s+do|टैप|क्लिक|दबाओ)\\b.*")) {
+                && q.matches(".*\\b(tap|click|touch|press|hit|dabao|daba\\s+do|टैप|क्लिक|दबाओ)\\b.*")) {
             Matcher am = AIM_CELL_PATTERN.matcher(raw);
             if (am.find()) {
                 String cell = am.group(1).toUpperCase(Locale.ROOT);
@@ -438,10 +502,10 @@ public final class CommandIntentParser {
         if (q.matches(".*(scroll\\s+(?:to\\s+)?bottom|bottom\\s+(?:pe|par)\\s+jao|sabse\\s+neeche).*")) {
             return ParsedCommand.withExtra(IntentType.SCROLL, raw, "bottom", false);
         }
-        if (q.matches(".*(scroll\\s+up|upar\\s+scroll|scroll\\s+upar|(?:thoda\\s+)?upar\\s+(?:karo|jao)|ऊपर\\s*(?:स्क्रॉल|जाओ|करो)).*")) {
+        if (q.matches("^(?:thoda\\s+)?(?:scroll\\s+up|upar\\s+scroll|scroll\\s+upar|upar)(?:\\s+(?:karo|kar\\s+do|jao|please|zyada|aur))?$|^up$")) {
             return ParsedCommand.withExtra(IntentType.SCROLL, raw, "up", shortStep);
         }
-        if (q.matches(".*(scroll\\s+down|(?:neeche|niche)\\s+scroll|scroll\\s+(?:neeche|niche)|(?:thoda\\s+)?(?:neeche|niche)\\s+(?:karo|jao)|नीचे\\s*(?:स्क्रॉल|जाओ|करो)).*")) {
+        if (q.matches("^(?:thoda\\s+)?(?:scroll\\s+down|(?:neeche|niche)\\s+scroll|scroll\\s+(?:neeche|niche)|(?:neeche|niche))(?:\\s+(?:karo|kar\\s+do|jao|please|zyada|aur))?$|^down$")) {
             return ParsedCommand.withExtra(IntentType.SCROLL, raw, "down", shortStep);
         }
         if (q.matches(".*(scroll\\s+left|left\\s+scroll).*")) {
@@ -601,7 +665,7 @@ public final class CommandIntentParser {
     private static String extractSemanticTapTarget(String raw) {
         String s = raw.trim().replaceAll("[.!?।]+$", "");
         Matcher m1 = Pattern.compile(
-                "^(?:please\\s+)?(?:tap|click|press|hit|dabao|daba\\s+do)\\s+(?:on\\s+|par\\s+)?(?:the\\s+)?[\"']?(.+?)[\"']?(?:\\s+(?:button|option|icon|tab|par|pe))?$",
+                "^(?:please\\s+)?(?:tap|click|touch|press|hit|dabao|daba\\s+do)(?:\\s+(?:karo|kar\\s+do))?\\s+(?:on\\s+|par\\s+|pe\\s+)?(?:the\\s+)?[\"']?(.+?)[\"']?(?:\\s+(?:button|option|icon|tab|par|pe))?$",
                 Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
         ).matcher(s);
         if (m1.matches()) {
@@ -610,7 +674,7 @@ public final class CommandIntentParser {
             return t;
         }
         Matcher m2 = Pattern.compile(
-                "^[\"']?(.+?)[\"']?\\s+(?:par|pe|ko)?\\s*(?:tap\\s+karo|click\\s+karo|press\\s+karo|dabao|daba\\s+do|दबाओ|क्लिक\\s+करो|टैप\\s+करो)$",
+                "^[\"']?(.+?)[\"']?\\s+(?:par|pe|ko)?\\s*(?:tap\\s+karo|click\\s+karo|touch\\s+karo|touch|press\\s+karo|dabao|daba\\s+do|दबाओ|क्लिक\\s+करो|टैप\\s+करो|टच\\s+करो)$",
                 Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
         ).matcher(s);
         if (m2.matches()) {
