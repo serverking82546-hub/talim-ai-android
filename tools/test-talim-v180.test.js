@@ -33,7 +33,8 @@ test("v1.8.0 A11yIme, overlay guards (shotGuard/gestureGuard), 150ms tap duratio
   assert.match(acc, /hideOverlayTemporarilyIfWorker\(true\)/);
   assert.match(acc, /detectPopups\(dm\.widthPixels, dm\.heightPixels\)/);
   assert.match(acc, /guardBlindRepetition\(px, py\)/);
-  assert.match(acc, /AimGridMath\.pixelsMoved\(beforePx, afterPx\)/);
+  assert.match(acc, /ActionVerificationManager\.verifyScreenTransition/);
+  assert.match(read("app/src/main/java/com/talim/ai/ActionVerificationManager.java"), /AimGridMath\.pixelsMoved\(beforePixels, afterPixels\)/);
   assert.match(acc, /captureAimGridScreenshotBase64/);
   assert.match(acc, /zoomRegionDetailed/);
   assert.match(acc, /float safeX = Math\.max\(24f/);
@@ -56,7 +57,7 @@ test("v1.8.0 A11yIme, overlay guards (shotGuard/gestureGuard), 150ms tap duratio
   assert.match(gemini, /"tap_aim"/);
 
   const bridge = read("app/src/main/java/com/talim/ai/AndroidBridge.java");
-  assert.match(bridge, /"version",\s*"1\.8\.0"/);
+  assert.match(bridge, /"version",\s*"1\.(8\.0|9\.0)"/);
   assert.match(bridge, /public String tapAimJson\(/);
   assert.match(bridge, /public String zoomScreenRegionJson\(/);
   assert.match(bridge, /public String getA11yImeStatusJson\(/);

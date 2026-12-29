@@ -59,19 +59,7 @@ public class CameraVisionController {
     }
 
     public static boolean isCameraVisionCommand(String text) {
-        if (text == null || text.trim().isEmpty()) return false;
-        String q = text.trim().toLowerCase(Locale.ROOT);
-        String[] hints = {
-                "batao tum kya dekh rahe ho", "tum kya dekh rahe ho", "kya dekh rahe ho",
-                "camera se dekho", "camera se batao", "camere se dekho", "front camera",
-                "what do you see", "what are you seeing", "look at this", "see with camera",
-                "read this with camera", "ye kya hai dekh", "isme kya hai dekho",
-                "सामने क्या है", "क्या देख रहे हो", "कैमरे से देखो", "कैमरा से देखो"
-        };
-        for (String h : hints) {
-            if (q.contains(h)) return true;
-        }
-        return false;
+        return CommandIntentParser.isStrictCameraVisionIntent(text);
     }
 
     public static boolean wantsFrontCamera(String text) {

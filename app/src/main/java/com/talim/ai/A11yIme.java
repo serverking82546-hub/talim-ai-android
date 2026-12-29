@@ -34,9 +34,89 @@ public final class A11yIme {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
     }
 
-    /** True when an editable field is currently focused and bound to our Accessibility input connection. */
-    public static boolean editing(AccessibilityService service) {
-        return connection(service) != null;
+    /** Appends text to the focused editor without wiping existing content, with readback verification. */
+    public static String append(AccessibilityService service, String text) {
+        if (service == null || text == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null;
+        InputMethod.AccessibilityInputConnection conn = awaitConnection(service);
+        if (conn == null) return null;
+        try {
+            SurroundingText st = conn.getSurroundingText(MAX_READ, MAX_READ, 0);
+            if (st != null && st.getText() != null) {
+                int endPos = st.getOffset() + st.getText().length();
+                conn.setSelection(endPos, endPos);
+            }
+            conn.commitText(text, 1, null);
+        } catch (Throwable t) {
+            Log.w(TAG, "append commitText failed: " + t.getMessage());
+            return null;
+        }
+        try { Thread.sleep(READBACK_POLL_MS); } catch (InterruptedException ignored) { return null; }
+        return read(conn);
+    }
+
+    /** Clears the focused editor buffer and returns remaining text (null if channel unavailable). */
+    public static String clearField(AccessibilityService service) {
+        if (service == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null;
+        InputMethod.AccessibilityInputConnection conn = awaitConnection(service);
+        if (conn == null) return null;
+        clear(conn);
+        try { Thread.sleep(READBACK_POLL_MS); } catch (InterruptedException ignored) { return null; }
+        return read(conn);
+    }
+
+    /** Selects all text in the focused editor via AccessibilityInputConnection. */
+    public static boolean selectAll(AccessibilityService service) {
+        if (service == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false;
+        InputMethod.AccessibilityInputConnection conn = connection(service);
+        if (conn == null) return false;
+        try {
+            SurroundingText st = conn.getSurroundingText(MAX_READ, MAX_READ, 0);
+            if (st == null || st.getText() == null) return false;
+            int offset = Math.max(0, st.getOffset());
+            conn.setSelection(offset, offset + st.getText().length());
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Deletes current selection, or one character before cursor if nothing selected. */
+    public static boolean deleteSelectionOrBack(AccessibilityService service) {
+        if (service == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false;
+        InputMethod.AccessibilityInputConnection conn = connection(service);
+        if (conn == null) return false;
+        try {
+            SurroundingText st = conn.getSurroundingText(MAX_READ, MAX_READ, 0);
+            if (st != null && st.getSelectionStart() >= 0 && st.getSelectionEnd() > st.getSelectionStart()) {
+                conn.commitText("", 1, null);
+                return true;
+            }
+            conn.deleteSurroundingText(1, 0);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Inserts a newline character cleanly into multiline editors. */
+    public static boolean insertNewline(AccessibilityService service) {
+        if (service == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false;
+        InputMethod.AccessibilityInputConnection conn = connection(service);
+        if (conn == null) return false;
+        try {
+            conn.commitText("\n", 1, null);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Reads the focused editor's current text directly without relying on the Accessibility tree. */
+    public static String readCurrentText(AccessibilityService service) {
+        if (service == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null;
+        InputMethod.AccessibilityInputConnection conn = connection(service);
+        if (conn == null) return null;
+        return read(conn);
     }
 
     /**
@@ -98,6 +178,11 @@ public final class A11yIme {
             Log.w(TAG, "performEditorAction failed: " + t.getMessage());
             return false;
         }
+    }
+
+    /** An editor is focused and bound to our input connection right now. */
+    public static boolean editing(AccessibilityService service) {
+        return connection(service) != null;
     }
 
     /** True when the focused editor sets IME_FLAG_NO_ENTER_ACTION with no custom actionId. */

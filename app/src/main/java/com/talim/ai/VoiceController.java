@@ -943,6 +943,7 @@ public class VoiceController {
             j.put("sessionPhase", sessionPhase);
             j.put("sessionStartMs", sessionStartMs);
             j.put("wakeModeEnabled", wakeModeEnabled);
+            j.put("offlineSpeech", OfflineSpeechEngine.getStatusJson(context));
             if (voicePack != null) {
                 j.put("activePack", voicePack.getActivePackId());
                 j.put("pack", voicePack.verifyAllPacksJson());
@@ -1229,7 +1230,7 @@ public class VoiceController {
                 try { recognizer.cancel(); } catch (Throwable ignored) {}
             }
             if (recognizer == null) {
-                recognizer = SpeechRecognizer.createSpeechRecognizer(context);
+                recognizer = OfflineSpeechEngine.createBestRecognizer(context, false);
             }
             recognizerBusy = true;
             scheduleRecognizerWatchdog(userInitiated);
@@ -1293,6 +1294,7 @@ public class VoiceController {
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L);
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L);
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L);
+            OfflineSpeechEngine.applyOfflineExtras(context, intent, false);
             recognizer.startListening(intent);
         } catch (Throwable t) {
             cancelRecognizerWatchdog();

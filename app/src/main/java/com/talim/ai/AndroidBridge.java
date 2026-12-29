@@ -73,8 +73,55 @@ public class AndroidBridge {
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.8.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.9.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String getTalimDiagnosticsJson() {
+        try { return TalimDiagnostics.buildFullReportJson(activity, device).toString(); }
+        catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String getOfflineSpeechStatusJson() {
+        try { return OfflineSpeechEngine.getStatusJson(activity).toString(); }
+        catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public void openVoiceInputSettings() { device.openVoiceInputSettings(); }
+
+    @JavascriptInterface public String setAutomationEnabled(boolean enabled) {
+        try {
+            ScreenStateManager.setAutomationEnabled(enabled, enabled ? "" : "Paused by user");
+            if (!enabled) {
+                agent.stop();
+                CommandExecutionQueue.cancel();
+            }
+            return new JSONObject().put("ok", true).put("automationEnabled", ScreenStateManager.isAutomationEnabled()).toString();
+        } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String emergencyStopAutomation() {
+        try {
+            CommandExecutionQueue.cancel();
+            agent.stop();
+            voice.stopSpeaking();
+            VoiceCommandEngine.clearPending();
+            return new JSONObject().put("ok", true).put("automationEnabled", false)
+                    .put("message", "Emergency stop active — automation paused.").toString();
+        } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String getPendingConfirmationJson() {
+        try { return VoiceCommandEngine.getPendingConfirmationJson().toString(); }
+        catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public void confirmPendingActionAsync(String reqId, boolean approve) {
+        new Thread(() -> {
+            JSONObject res = VoiceCommandEngine.confirmPending(device, approve);
+            try { res.put("reqId", reqId == null ? "" : reqId); } catch (Exception ignored) {}
+            emitJs("onNativeDirectActionResult", res.toString());
+        }, "TalimConfirmAction").start();
     }
 
     @JavascriptInterface public String setTorchDetailedJson(String mode) {
@@ -116,7 +163,7 @@ public class AndroidBridge {
 
     @JavascriptInterface public void syncFirebaseBackupAsync(String payloadJson, int itemCount) {
         new Thread(() -> {
-            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.8.0");
+            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.9.0");
             emitJs("onNativeFirebaseSyncResult", res.toString());
             emitJs("onNativeFirebaseAuthStatus", cloudAuth.getStatusJson().toString());
         }, "TalimFbSync").start();

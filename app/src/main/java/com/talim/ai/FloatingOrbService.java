@@ -777,9 +777,12 @@ public class FloatingOrbService extends Service {
             q = text.toLowerCase(Locale.ROOT);
         }
 
-        if (CameraVisionController.isCameraVisionCommand(text)) {
-            boolean useFront = CameraVisionController.wantsFrontCamera(text);
-            final String qFinal = text;
+        // Unified v1.9.0 Read -> Act command engine (handles Emergency Stop, Confirmation Yes/No,
+        // strict Camera Vision separation, Instagram semantics, Aim Grid, Typing, Navigation, Multi-Step, & Offline!)
+        JSONObject direct = VoiceCommandEngine.processCommand(device, text);
+        if (direct.optBoolean("needsCameraVision", false)) {
+            boolean useFront = direct.optBoolean("useFront", CameraVisionController.wantsFrontCamera(text));
+            final String qFinal = direct.optString("goal", text);
             cameraVision.captureSingleFrameAsync(useFront, new CameraVisionController.CaptureListener() {
                 @Override public void onCameraState(boolean active, String facing) {
                     if (active) showStatus("📷 Camera active (" + facing + ") — 1 frame...", 4000L);
@@ -799,10 +802,37 @@ public class FloatingOrbService extends Service {
             });
             return;
         }
-
-        if (q.matches(".*(screen.*(padh|read|kya\\s+hai|kya\\s+likha|explain|batao|sunao)|kya\\s+likha\\s+hai|read\\s+(this|screen)|स्क्रीन.*(पढ़|क्या\\s+लिखा|बताओ|सुनाओ)).*")) {
-            readCurrentScreen(); return;
+        if (direct.optBoolean("needsReadScreen", false)) {
+            String spoken = direct.optString("spoken", "");
+            if (!spoken.isEmpty() && !OfflineSpeechEngine.isInternetAvailable(this)) {
+                showStatus(spoken, 7500L);
+                voice.speak(spoken);
+                return;
+            }
+            readCurrentScreen();
+            return;
         }
+        if (direct.optBoolean("handled", false)) {
+            String act = direct.optString("action", "");
+            if ("stop_listening".equals(act)) {
+                mainHandler.post(this::endConversationAndRelease);
+                voice.speak("Talk mode band kar diya.");
+                return;
+            }
+            if ("dismiss_wake".equals(act)) {
+                voice.forceExitActiveSession();
+                mainHandler.post(this::updateOrbStateRing);
+                showStatus("Standby — 'Talim' bol kar bulao.", 4500L);
+                voice.speak("Theek hai, zaroorat ho to Talim bol kar bula lena.");
+                return;
+            }
+            boolean ok = direct.optBoolean("ok", false);
+            String spoken = direct.optString("spoken", ok ? "Done." : direct.optString("reason", direct.optString("error", "Action blocked.")));
+            showStatus(ok ? ("✓ " + spoken) : direct.optString("reason", direct.optString("error", spoken)), 5000L);
+            if (!spoken.isEmpty()) voice.speak(spoken);
+            return;
+        }
+
         if (q.contains("notification") && (q.contains("padh") || q.contains("read") || q.contains("batao"))) {
             String summary = TalimNotificationListener.getRecentReadableSummary(5);
             showStatus(summary, 7000L);
@@ -810,18 +840,18 @@ public class FloatingOrbService extends Service {
             return;
         }
 
-        // Unified Read -> Act direct control (Volume, Brightness, Media, Torch, Open App, Tap, Type, Scroll, Back/Home!)
-        JSONObject direct = ScreenAgentController.tryDirectAction(device, text);
-        if (direct.optBoolean("needsReadScreen", false)) {
+        // Fallback to ScreenAgentController for remaining compound/app-launch macros
+        JSONObject legacyDirect = ScreenAgentController.tryDirectAction(device, text);
+        if (legacyDirect.optBoolean("needsReadScreen", false)) {
             readCurrentScreen();
             return;
         }
-        if (direct.optBoolean("handled", false)) {
-            boolean ok = direct.optBoolean("ok", false);
-            String spoken = direct.optString("spoken", ok ? "Done." : direct.optString("reason", direct.optString("error", "Action blocked.")));
-            showStatus(ok ? spoken : direct.optString("reason", direct.optString("error", spoken)), 4500L);
+        if (legacyDirect.optBoolean("handled", false)) {
+            boolean ok = legacyDirect.optBoolean("ok", false);
+            String spoken = legacyDirect.optString("spoken", ok ? "Done." : legacyDirect.optString("reason", legacyDirect.optString("error", "Action blocked.")));
+            showStatus(ok ? spoken : legacyDirect.optString("reason", legacyDirect.optString("error", spoken)), 4500L);
             voice.speak(spoken);
-            String followUp = direct.optString("followUpGoal", "").trim();
+            String followUp = legacyDirect.optString("followUpGoal", "").trim();
             if (ok && !followUp.isEmpty()) {
                 final long token = ++followUpToken;
                 mainHandler.postDelayed(() -> {
@@ -839,8 +869,8 @@ public class FloatingOrbService extends Service {
             }
             return;
         }
-        if (direct.optBoolean("needsAgent", false)) {
-            String goal = direct.optString("goal", text);
+        if (legacyDirect.optBoolean("needsAgent", false)) {
+            String goal = legacyDirect.optString("goal", text);
             showStatus("Running: " + goal, 4500L);
             voice.speak("Screen par kar raha hoon: " + goal);
             agent.runGoalAsync(goal, false, new ScreenAgentController.AgentCallback() {

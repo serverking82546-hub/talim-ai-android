@@ -1515,6 +1515,8 @@
           <button type="button" class="cmd-chip" onclick="processCommand('battery kitni hai')">🔋 Battery</button>
           <button type="button" class="cmd-chip" onclick="processCommand('time kya hua')">🕒 Time</button>
           <button type="button" class="cmd-chip" onclick="processCommand('YouTube khol ke Lo-fi music search karo')">▶ YT Search</button>
+          <button type="button" class="cmd-chip" style="border-color:rgba(248,113,113,0.55);" onclick="emergencyStopUI()">🛑 Emergency Stop</button>
+          <button type="button" class="cmd-chip" onclick="if(window.AndroidBridge&&window.AndroidBridge.openVoiceInputSettings)window.AndroidBridge.openVoiceInputSettings()">🎤 Offline STT</button>
         </div>
         <div id="agent-log-box" style="margin-top:8px; display:flex; flex-direction:column; gap:5px;"></div>
       </div>
@@ -3261,6 +3263,21 @@
       window.AndroidBridge.startScreenAgent(goal, vision);
     }
 
+    function emergencyStopUI() {
+      if (isNativeBridgeLive() && window.AndroidBridge.emergencyStopAutomation) {
+        try {
+          const r = JSON.parse(window.AndroidBridge.emergencyStopAutomation());
+          showToast("🛑 " + (r.message || "Emergency stop active — automation paused."));
+          const b = document.getElementById("agent-status-badge");
+          if (b) b.textContent = "PAUSED";
+        } catch (e) {}
+      } else {
+        stopScreenAgentGoal();
+        showToast("🛑 Automation stopped.");
+      }
+      if (window.refreshNativeStatus) window.refreshNativeStatus();
+    }
+
     async function processCommand(text) {
       // Strip optional leading wake-word so "Talim YouTube open karo" works identically on mic tap too
       const wakeStripped = text.replace(/^(?:hey\s+|ok\s+|hello\s+|suno\s+)?(?:talim|taleem|taalim|तालीम)(?:\s+ai)?[\s,.:!?।]+/i, "").trim();
@@ -3281,17 +3298,20 @@
         return replyVoice("Theek hai, zaroorat ho to Talim bol kar bula lena.");
       }
 
-      // Camera Vision ("batao tum kya dekh rahe ho", "camera se dekho", "what do you see")
-      if (/batao\s+tum\s+kya\s+dekh|kya\s+dekh\s+rahe\s+ho|camera\s+se\s+dekho|camere\s+se\s+dekho|what\s+do\s+you\s+see|what\s+are\s+you\s+seeing|look\s+at\s+this|front\s+camera|क्या\s+देख\s+रहे\s+हो|कैमर[ेा]\s+से\s+देखो/i.test(text)) {
-        const useFront = /front|selfie|mujhe\s+dekho|aage\s+wala|फ्रंट|सेल्फी/i.test(text);
-        askCameraVisionUI(text, useFront);
-        return;
-      }
-
-      // Unified Read -> Act direct screen control & instant voice app launch (non-blocking worker thread!)
+      // Unified v1.9.0 Read -> Act command engine (handles Emergency Stop, Confirmation Yes/No,
+      // strict Camera Vision separation, Instagram semantics, Aim Grid, Typing, Navigation, Multi-Step, & Offline!)
       if (isNativeBridgeLive() && (window.AndroidBridge.tryDirectScreenActionAsync || window.AndroidBridge.tryDirectScreenActionJson)) {
         try {
           const dr = await runDirectActionNonBlocking(text);
+          if (dr && dr.needsCameraVision) {
+            askCameraVisionUI(dr.goal || text, !!dr.useFront);
+            return;
+          }
+          if (dr && dr.needsConfirmation) {
+            const msg = dr.confirmationPrompt || dr.spoken || "Please confirm (Yes / No).";
+            showToast("⚠️ " + msg);
+            return replyVoice(msg);
+          }
           if (dr && dr.handled) {
             if (dr.ok && dr.followUpGoal) {
               setTimeout(() => launchFollowUpAgentDirect(dr.followUpGoal), 1300);
@@ -3301,6 +3321,10 @@
             return replyVoice(msg);
           }
           if (dr && dr.needsReadScreen) {
+            if (navigator.onLine === false && dr.spoken) {
+              showToast(dr.spoken);
+              return replyVoice(dr.spoken);
+            }
             readScreenNow(true);
             return;
           }
@@ -3309,6 +3333,15 @@
             return replyVoice("Screen par kar raha hoon: " + (dr.goal || text));
           }
         } catch (e) {}
+      }
+
+      // Fallback strict hardware camera check (never triggers on screen/page/app/instagram/photo-tap phrases!)
+      const hasScreenWords = /\b(screen|display|page|instagram|insta|youtube|whatsapp|button|post|reel|photo\s+ko|this\s+photo|is\s+photo)\b/i.test(text);
+      if ((!hasScreenWords || /camera\s+se|camere\s+se|with\s+camera|कैमर[ेा]\s+से/i.test(text))
+          && /camera\s+se\s+dekho|camere\s+se\s+dekho|camera\s+se\s+batao|see\s+with\s+camera|batao\s+tum\s+kya\s+dekh|what\s+do\s+you\s+see|what\s+are\s+you\s+seeing|front\s+camera\s+se|कैमर[ेा]\s+से\s+देखो/i.test(text)) {
+        const useFront = /front|selfie|mujhe\s+dekho|aage\s+wala|फ्रंट|सेल्फी/i.test(text);
+        askCameraVisionUI(text, useFront);
+        return;
       }
 
       // Instant device/screen voice commands (browser & fallback)
@@ -3836,7 +3869,20 @@
           const torchInfo = s.torch_available ? ` · Torch ${s.torch_on ? "ON" : "OFF"}` : "";
           const imeInfo = s.a11y_ime_ready ? (s.a11y_ime_editing ? " · IME Editing" : " · A11y IME") : "";
           const sceneFlags = (s.popup_open ? " · Popup" : "") + (svcLive && s.tree_blind ? " · Grid Aim" : "");
+          let extraDiag = "";
+          if (window.AndroidBridge.getTalimDiagnosticsJson) {
+            try {
+              const td = JSON.parse(window.AndroidBridge.getTalimDiagnosticsJson());
+              const rootTxt = td.rootNodeAvailable ? "Root ✓" : "Root ✗";
+              const gestTxt = td.gestureCapability ? "Gesture ✓" : "Gesture ✗";
+              const sttTxt = td.offlineRecognitionAvailable ? "Offline STT ✓" : "Offline STT: Pack Needed";
+              const netTxt = td.online ? "Online" : "Offline";
+              const autoTxt = td.automationEnabled ? "Auto ON" : "Auto PAUSED";
+              extraDiag = `<div style="margin-top:2px;opacity:.92;">${esc(rootTxt)} · ${esc(gestTxt)} · ${esc(sttTxt)} · ${esc(netTxt)} · ${esc(autoTxt)}</div>`;
+            } catch (e) {}
+          }
           fgEl.innerHTML = `<div>Foreground: <b>${esc(pkg)}</b> · Service: ${svcLabel} · Talk: ${vcOn ? "ON" : "OFF"}${volInfo}${torchInfo}${imeInfo}${sceneFlags}</div>`
+            + extraDiag
             + `<div>Last Action: ${esc(lastSt)}</div>`
             + (connNote ? `<div style="color:#fde68a;margin-top:2px;">${esc(connNote)}</div>` : "")
             + (orbErr ? `<div style="color:#fda4af;margin-top:2px;">Orb: ${esc(orbErr)}</div>` : "")

@@ -278,22 +278,9 @@ public class DeviceController {
             }
         }
 
-        Matcher sfx = SUFFIX_OPEN.matcher(cleaned);
-        if (sfx.matches()) {
-            String app = sfx.group(1).replaceAll("(?i)\\s+(app|ऐप|please|now|jaldi|bhai|yaar|प्लीज)$", "").trim();
-            if (!app.isEmpty() && !app.equalsIgnoreCase("ye") && !app.equalsIgnoreCase("mera")
-                    && !app.equalsIgnoreCase("volume") && !app.equalsIgnoreCase("sound")
-                    && !app.equalsIgnoreCase("torch") && !app.equalsIgnoreCase("flashlight")
-                    && !app.equalsIgnoreCase("brightness") && !app.equalsIgnoreCase("talk mode")) {
-                return new VoiceLaunchIntent(true, normalizeAppAlias(app), "");
-            }
-        }
-        Matcher pfx = PREFIX_OPEN.matcher(cleaned);
-        if (pfx.matches()) {
-            String app = pfx.group(1).replaceAll("(?i)\\s+(app|ऐप|please|now|jaldi|bhai|yaar|प्लीज)$", "").trim();
-            if (!app.isEmpty() && !app.equalsIgnoreCase("this") && !app.equalsIgnoreCase("it")) {
-                return new VoiceLaunchIntent(true, normalizeAppAlias(app), "");
-            }
+        String appTarget = CommandIntentParser.extractSafeAppLaunchTarget(cleaned);
+        if (appTarget != null && !appTarget.isEmpty()) {
+            return new VoiceLaunchIntent(true, normalizeAppAlias(appTarget), "");
         }
         return new VoiceLaunchIntent(false, "", "");
     }
@@ -1024,6 +1011,11 @@ public class DeviceController {
     public void openAppSettings() { startActivitySafe(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.getPackageName()))); }
     public void openTtsSettings() { if (!startActivitySafe(new Intent("com.android.settings.TTS_SETTINGS"))) openAppSettings(); }
     public void openInstallTtsData() { if (!startActivitySafe(new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))) openTtsSettings(); }
+    public void openVoiceInputSettings() {
+        if (!startActivitySafe(new Intent("com.android.settings.VOICE_INPUT_SETTINGS"))) {
+            if (!startActivitySafe(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))) openAppSettings();
+        }
+    }
 
     private boolean startActivitySafe(Intent intent) {
         try {

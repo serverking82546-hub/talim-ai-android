@@ -59,6 +59,13 @@ public class ScreenAgentController {
                 return out.put("handled", false);
             }
             String text = rawText.trim();
+            JSONObject unified = VoiceCommandEngine.processCommand(device, text);
+            if (unified.optBoolean("handled", false)
+                    || unified.optBoolean("needsReadScreen", false)
+                    || unified.optBoolean("needsCameraVision", false)
+                    || unified.optBoolean("needsConfirmation", false)) {
+                return unified;
+            }
             String q = text.toLowerCase(Locale.ROOT).replaceAll("[.!?।,]+$", "").trim();
             boolean isExplicitUiAction = OfflineCommandBrain.isLikelyUiNodeCommand(q);
 

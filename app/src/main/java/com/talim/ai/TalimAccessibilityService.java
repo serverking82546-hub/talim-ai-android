@@ -113,6 +113,7 @@ public class TalimAccessibilityService extends AccessibilityService {
     private volatile long lastSnapshotAtMs = 0L;
     private volatile boolean lastSnapshotSensitive = false;
     private volatile String lastSnapshotSensitiveReason = "";
+    private volatile String lastSnapshotStateSignature = "";
     private volatile int[] lastZoomRegionNorm = null;
     private volatile long lastZoomAtMs = 0L;
     private volatile float[] lastPixelSignature = null;
@@ -452,6 +453,7 @@ public class TalimAccessibilityService extends AccessibilityService {
             if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                     || (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && lastPackage.isEmpty())) {
                 lastPackage = ps;
+                ScreenStateManager.onForegroundAppChanged(ps, getPackageName());
                 if (cls != null && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) lastClass = cls.toString();
                 lastUpdateMs = System.currentTimeMillis();
             }
@@ -459,8 +461,20 @@ public class TalimAccessibilityService extends AccessibilityService {
             String livePkg = resolveActiveForegroundPackage();
             if (!livePkg.isEmpty() && !isNoiseWindowPackage(livePkg)) {
                 lastPackage = livePkg;
+                ScreenStateManager.onForegroundAppChanged(livePkg, getPackageName());
                 lastUpdateMs = System.currentTimeMillis();
             }
+        }
+    }
+
+    public boolean isRootNodeAvailable() {
+        try {
+            List<AccessibilityNodeInfo> roots = getTargetApplicationRoots(true);
+            boolean has = !roots.isEmpty();
+            for (AccessibilityNodeInfo r : roots) AccessibilityNodeManager.recycleQuietly(r);
+            return has;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -771,7 +785,13 @@ public class TalimAccessibilityService extends AccessibilityService {
             if (!flags.isEmpty()) sb.append(" {").append(flags.trim()).append('}');
             sb.append(" @(").append(el.centerX()).append(',').append(el.centerY()).append(")\n");
         }
-        return new ScreenSnapshot(activePkg, lastClass, dm.widthPixels, dm.heightPixels, elements, sb.toString().trim(), sc.sensitive, sc.reason, snapId, now, popups);
+        ScreenSnapshot snap = new ScreenSnapshot(activePkg, lastClass, dm.widthPixels, dm.heightPixels, elements, sb.toString().trim(), sc.sensitive, sc.reason, snapId, now, popups);
+        if (updateActiveCache) {
+            lastSnapshotStateSignature = snap.stateSignature();
+            ScreenStateManager.onForegroundAppChanged(activePkg, getPackageName());
+            ScreenStateManager.recordScreenSignature(lastSnapshotStateSignature);
+        }
+        return snap;
     }
 
     /**
@@ -1154,6 +1174,10 @@ public class TalimAccessibilityService extends AccessibilityService {
     // FULL REAL NODE ACTIONS (PRIMARY) + DEADLOCK-FREE GESTURES (FALLBACK)
     // =========================================================================
 
+    public Bitmap captureRawScreenshotBitmapForOcr() {
+        return captureScreenshotBitmap();
+    }
+
     private boolean verifyUiStateChanged(String beforeSig) {
         return verifyUiStateChanged(beforeSig, null);
     }
@@ -1162,17 +1186,13 @@ public class TalimAccessibilityService extends AccessibilityService {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             return false;
         }
+        String beforePkg = lastSnapshotPkg;
         try { Thread.sleep(240L); } catch (InterruptedException ignored) { return false; }
         ScreenSnapshot after = captureScreenSnapshot(false);
-        if (beforeSig != null && !beforeSig.isEmpty() && !beforeSig.equals(after.stateSignature())) {
-            return true;
-        }
-        // Fallback for blind trees (games, canvas, WebViews, video players) using coarse luma cell diffs
-        if (beforePx != null && after.treeBlind) {
-            float[] afterPx = captureQuickPixelSignature();
-            return afterPx != null && AimGridMath.pixelsMoved(beforePx, afterPx);
-        }
-        return false;
+        float[] afterPx = (beforePx != null && after.treeBlind) ? captureQuickPixelSignature() : null;
+        return ActionVerificationManager.verifyScreenTransition(
+                beforePkg, after.packageName, beforeSig, after.stateSignature(), beforePx, afterPx
+        ).verified;
     }
 
     public ActionResult clickNodeByIndexDetailed(int index) {
@@ -1185,7 +1205,7 @@ public class TalimAccessibilityService extends AccessibilityService {
         if (isStrictBankingOrOtpScreen(lastSnapshotPkg, lastSnapshotSensitiveReason)) {
             return new ActionResult(false, "guard", "Sensitive screen guard paused tap: " + lastSnapshotSensitiveReason, true);
         }
-        String beforeSig = lastSnapshotPkg + ":" + snap.size() + ":" + (el.bestLabel().hashCode());
+        String beforeSig = lastSnapshotStateSignature;
 
         for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
             AccessibilityNodeInfo node = findBestMatchingNode(root, el);
@@ -1517,8 +1537,64 @@ public class TalimAccessibilityService extends AccessibilityService {
         return null;
     }
 
+    public ActionResult appendIntoFocusedDetailed(String text) {
+        if (text == null || text.isEmpty()) return new ActionResult(false, "none", "Empty text to append", false);
+        if (Looper.myLooper() != Looper.getMainLooper() && A11yIme.isApiSupported()) {
+            String after = A11yIme.append(this, text);
+            if (after != null) {
+                boolean ok = ActionVerificationManager.verifyTextInsertion(text, after, true).verified;
+                return new ActionResult(ok, A11yIme.VIA, ok ? "Appended & verified via Accessibility IME" : "Append readback mismatch", false, ok);
+            }
+        }
+        for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
+            AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (target == null) target = findFirstEditable(root);
+            if (target != null && !target.isPassword()) {
+                String prev = target.getText() != null ? target.getText().toString() : "";
+                return setTextOnNode(target, prev + text);
+            }
+        }
+        return new ActionResult(false, "none", "No editable input field found to append", false);
+    }
+
+    public ActionResult clearFocusedFieldDetailed() {
+        if (Looper.myLooper() != Looper.getMainLooper() && A11yIme.isApiSupported()) {
+            String after = A11yIme.clearField(this);
+            if (after != null) {
+                boolean ok = after.isEmpty();
+                return new ActionResult(ok, A11yIme.VIA, ok ? "Field cleared via Accessibility IME" : "Field still contains text", false, ok);
+            }
+        }
+        for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
+            AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (target == null) target = findFirstEditable(root);
+            if (target != null && !target.isPassword()) {
+                Bundle args = new Bundle();
+                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "");
+                boolean ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+                return new ActionResult(ok, "ACTION_SET_TEXT", ok ? "Field cleared" : "Clear rejected", false, ok);
+            }
+        }
+        return new ActionResult(false, "none", "No editable field found to clear", false);
+    }
+
+    public boolean selectAllInFocused() {
+        return A11yIme.isApiSupported() && A11yIme.selectAll(this);
+    }
+
+    public boolean deleteInFocused() {
+        return A11yIme.isApiSupported() && A11yIme.deleteSelectionOrBack(this);
+    }
+
+    public boolean insertNewlineInFocused() {
+        return A11yIme.isApiSupported() && A11yIme.insertNewline(this);
+    }
+
     /** Resolves an aim grid cell ("D7" or lowercase zoom "d7") + part ("lower-right") or 0..1000 xy and taps safely. */
     public ActionResult tapAimDetailed(String on, int rawX, int rawY, String cell, String part) {
+        if (!ScreenStateManager.isAutomationEnabled()) {
+            return new ActionResult(false, "emergency_stop", "Automation paused (Emergency Stop active).", false);
+        }
         if (!hasCapability(AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES)) {
             return new ActionResult(false, "blocked", "Gesture capability missing — re-enable Talim AI in Accessibility Settings.", false);
         }
@@ -1539,7 +1615,7 @@ public class TalimAccessibilityService extends AccessibilityService {
             recordActionStatus(false, "tap_aim_guard", loopErr);
             return new ActionResult(false, "loop_guard", loopErr, false);
         }
-        String beforeSig = lastSnapshotPkg + ":" + lastSnapshot.size();
+        String beforeSig = lastSnapshotStateSignature;
         float[] beforePx = (lastSnapshot.size() <= 6) ? lastPixelSignature : null;
         boolean ok = tap(px, py);
         boolean changed = ok && verifyUiStateChanged(beforeSig, beforePx);
