@@ -113,6 +113,55 @@ public class FloatingOrbService extends Service {
         return String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs);
     }
 
+    private final TalimAccessibilityService.OverlayVisibilityBridge overlayVisibilityBridge =
+            new TalimAccessibilityService.OverlayVisibilityBridge() {
+                @Override
+                public android.graphics.Rect getOverlayBoundsOnScreen() {
+                    if (rootPanel == null || rootPanel.getVisibility() != View.VISIBLE) return new android.graphics.Rect();
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        int[] loc = new int[2];
+                        rootPanel.getLocationOnScreen(loc);
+                        return new android.graphics.Rect(loc[0], loc[1], loc[0] + rootPanel.getWidth(), loc[1] + rootPanel.getHeight());
+                    }
+                    final android.graphics.Rect rect = new android.graphics.Rect();
+                    final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                    mainHandler.post(() -> {
+                        try {
+                            if (rootPanel != null && rootPanel.getVisibility() == View.VISIBLE && rootPanel.isAttachedToWindow()) {
+                                int[] loc = new int[2];
+                                rootPanel.getLocationOnScreen(loc);
+                                rect.set(loc[0], loc[1], loc[0] + rootPanel.getWidth(), loc[1] + rootPanel.getHeight());
+                            }
+                        } catch (Throwable ignored) {
+                        } finally {
+                            latch.countDown();
+                        }
+                    });
+                    try { latch.await(150L, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+                    return rect;
+                }
+
+                @Override
+                public void setOverlayTemporarilyHidden(boolean hidden) {
+                    final Runnable task = () -> {
+                        try {
+                            if (rootPanel != null && rootPanel.isAttachedToWindow()) {
+                                rootPanel.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+                            }
+                        } catch (Throwable ignored) {}
+                    };
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        task.run();
+                        return;
+                    }
+                    final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                    mainHandler.post(() -> {
+                        try { task.run(); } finally { latch.countDown(); }
+                    });
+                    try { latch.await(200L, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+                }
+            };
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -125,6 +174,7 @@ public class FloatingOrbService extends Service {
         drive = new DriveBackupManager(this, prefs);
         agent = new ScreenAgentController(gemini, device, prefs, drive);
         OfflineCommandBrain.ensureSeeded(this);
+        TalimAccessibilityService.setOverlayVisibilityBridge(overlayVisibilityBridge);
         try {
             appLargeIcon = BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher);
         } catch (Throwable ignored) {}
@@ -827,6 +877,7 @@ public class FloatingOrbService extends Service {
         currentSessionPhase = "Idle";
         followUpToken++;
         stopCallTimer();
+        TalimAccessibilityService.clearOverlayVisibilityBridge(overlayVisibilityBridge);
         if (hidePillRunnable != null) mainHandler.removeCallbacks(hidePillRunnable);
         commandExecutor.shutdownNow();
         if (agent != null) agent.stop();

@@ -3834,7 +3834,9 @@
           const connNote = (!svcLive && svcInSet && s.accessibility_connection_note) ? s.accessibility_connection_note : "";
           const volInfo = (typeof s.media_volume === "number" && s.media_volume >= 0) ? ` · Vol ${s.media_volume}/${s.media_max_volume}` : "";
           const torchInfo = s.torch_available ? ` · Torch ${s.torch_on ? "ON" : "OFF"}` : "";
-          fgEl.innerHTML = `<div>Foreground: <b>${esc(pkg)}</b> · Service: ${svcLabel} · Talk: ${vcOn ? "ON" : "OFF"}${volInfo}${torchInfo}</div>`
+          const imeInfo = s.a11y_ime_ready ? (s.a11y_ime_editing ? " · IME Editing" : " · A11y IME") : "";
+          const sceneFlags = (s.popup_open ? " · Popup" : "") + (svcLive && s.tree_blind ? " · Grid Aim" : "");
+          fgEl.innerHTML = `<div>Foreground: <b>${esc(pkg)}</b> · Service: ${svcLabel} · Talk: ${vcOn ? "ON" : "OFF"}${volInfo}${torchInfo}${imeInfo}${sceneFlags}</div>`
             + `<div>Last Action: ${esc(lastSt)}</div>`
             + (connNote ? `<div style="color:#fde68a;margin-top:2px;">${esc(connNote)}</div>` : "")
             + (orbErr ? `<div style="color:#fda4af;margin-top:2px;">Orb: ${esc(orbErr)}</div>` : "")

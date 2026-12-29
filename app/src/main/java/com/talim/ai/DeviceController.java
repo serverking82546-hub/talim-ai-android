@@ -978,6 +978,10 @@ public class DeviceController {
             j.put("screen_control_ready", c != null && c.optBoolean("ready", false));
             j.put("screen_control_status", c != null ? c.optString("status", "OFF") : "OFF");
             j.put("screen_control_reason", c != null ? c.optString("reason", "") : "");
+            j.put("a11y_ime_ready", caps.optBoolean("a11yImeReady", false));
+            j.put("a11y_ime_editing", caps.optBoolean("a11yImeEditing", false));
+            j.put("popup_open", caps.optBoolean("popupOpen", false));
+            j.put("tree_blind", caps.optBoolean("treeBlind", false));
             j.put("sensitive_screen", caps.optBoolean("sensitive", false));
             j.put("sensitive_reason", caps.optString("sensitiveReason", ""));
         } catch (Exception ignored) {}

@@ -12,8 +12,8 @@ SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
 BUILD_TOOLS="${SDK}/build-tools/35.0.0"
 PLATFORM_JAR="${SDK}/platforms/android-35/android.jar"
 
-VERSION_CODE="14"
-VERSION_NAME="1.7.4"
+VERSION_CODE="15"
+VERSION_NAME="1.8.0"
 
 if [ ! -f "$PLATFORM_JAR" ]; then
   echo "Missing $PLATFORM_JAR"

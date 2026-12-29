@@ -171,4 +171,25 @@ public class TalimNotificationListener extends NotificationListenerService {
             return false;
         }
     }
+
+    /** Safely triages one buffered notification via the cheap tool-less Gemini classifier. */
+    public static JSONObject triageRecentItem(GeminiClient gemini, int index) {
+        JSONObject out = new JSONObject();
+        try {
+            if (gemini == null) return out.put("ok", false).put("error", "Gemini client unavailable");
+            NotifItem target;
+            synchronized (RECENT) {
+                if (index < 0 || index >= RECENT.size()) {
+                    return out.put("ok", false).put("error", "Notification index out of range");
+                }
+                target = RECENT.get(index);
+            }
+            JSONObject res = gemini.triageNotification(target.packageName, target.packageName, target.title, target.text);
+            res.put("package", target.packageName);
+            res.put("title", target.title);
+            return res;
+        } catch (Throwable t) {
+            try { return out.put("ok", false).put("error", t.getMessage()); } catch (Exception ignored) { return out; }
+        }
+    }
 }

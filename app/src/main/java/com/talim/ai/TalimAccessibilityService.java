@@ -70,8 +70,14 @@ public class TalimAccessibilityService extends AccessibilityService {
 
     private static final long MIN_SCREENSHOT_INTERVAL_MS = 1250L;
 
+    public interface OverlayVisibilityBridge {
+        Rect getOverlayBoundsOnScreen();
+        void setOverlayTemporarilyHidden(boolean hidden);
+    }
+
     private static volatile TalimAccessibilityService instance;
     private static volatile boolean serviceConnected = false;
+    private static volatile OverlayVisibilityBridge overlayBridge;
     private static volatile String lastPackage = "";
     private static volatile String lastClass = "";
     private static volatile long lastUpdateMs = 0L;
@@ -82,7 +88,21 @@ public class TalimAccessibilityService extends AccessibilityService {
     private static volatile long lastScreenshotAttemptMs = 0L;
     private static volatile long lastScreenshotAtMs = 0L;
     private static final Object SCREENSHOT_LOCK = new Object();
+    private static final Object LOOP_LOCK = new Object();
+    private static final java.util.Map<String, Integer> LOOP_SPOTS = new java.util.HashMap<>();
+    private static long lastLoopSweepMs = 0L;
+    private static final long OVERLAY_HIDE_SETTLE_MS = 80L;
+    private static final long POINT_TAP_MIN_DURATION_MS = 150L;
+    private static final long ZOOM_TTL_MS = 120_000L;
     private static final java.util.concurrent.atomic.AtomicLong SNAPSHOT_SEQ = new java.util.concurrent.atomic.AtomicLong(0L);
+
+    public static void setOverlayVisibilityBridge(OverlayVisibilityBridge bridge) {
+        overlayBridge = bridge;
+    }
+
+    public static void clearOverlayVisibilityBridge(OverlayVisibilityBridge bridge) {
+        if (overlayBridge == bridge) overlayBridge = null;
+    }
 
     private HandlerThread gestureThread;
     private Handler gestureHandler;
@@ -93,6 +113,9 @@ public class TalimAccessibilityService extends AccessibilityService {
     private volatile long lastSnapshotAtMs = 0L;
     private volatile boolean lastSnapshotSensitive = false;
     private volatile String lastSnapshotSensitiveReason = "";
+    private volatile int[] lastZoomRegionNorm = null;
+    private volatile long lastZoomAtMs = 0L;
+    private volatile float[] lastPixelSignature = null;
 
     public static void recordActionStatus(boolean ok, String action, String detail) {
         String label = (action == null || action.trim().isEmpty()) ? "action" : action.trim();
@@ -202,12 +225,19 @@ public class TalimAccessibilityService extends AccessibilityService {
         public final long snapshotId;
         public final long capturedAtMs;
         public final int scrollableCount;
+        public final boolean treeBlind;
+        public final boolean popupOpen;
+        public final List<int[]> popupBoundsNorm;
 
         public ScreenSnapshot(String pkg, String cls, int w, int h, List<ScreenElement> els, String compact, boolean sensitive, String sensitiveReason) {
-            this(pkg, cls, w, h, els, compact, sensitive, sensitiveReason, SNAPSHOT_SEQ.incrementAndGet(), System.currentTimeMillis());
+            this(pkg, cls, w, h, els, compact, sensitive, sensitiveReason, SNAPSHOT_SEQ.incrementAndGet(), System.currentTimeMillis(), Collections.emptyList());
         }
 
         public ScreenSnapshot(String pkg, String cls, int w, int h, List<ScreenElement> els, String compact, boolean sensitive, String sensitiveReason, long snapshotId, long capturedAtMs) {
+            this(pkg, cls, w, h, els, compact, sensitive, sensitiveReason, snapshotId, capturedAtMs, Collections.emptyList());
+        }
+
+        public ScreenSnapshot(String pkg, String cls, int w, int h, List<ScreenElement> els, String compact, boolean sensitive, String sensitiveReason, long snapshotId, long capturedAtMs, List<int[]> popupBoundsNorm) {
             this.packageName = pkg;
             this.activityClass = cls;
             this.width = w;
@@ -223,6 +253,9 @@ public class TalimAccessibilityService extends AccessibilityService {
                 for (ScreenElement e : els) if (e.scrollable) sc++;
             }
             this.scrollableCount = sc;
+            this.treeBlind = (els == null || els.size() <= 6);
+            this.popupBoundsNorm = popupBoundsNorm == null ? Collections.emptyList() : popupBoundsNorm;
+            this.popupOpen = !this.popupBoundsNorm.isEmpty();
         }
 
         public String stateSignature() {
@@ -246,6 +279,15 @@ public class TalimAccessibilityService extends AccessibilityService {
                 root.put("screen", width + "x" + height);
                 root.put("elementCount", elements.size());
                 root.put("scrollableCount", scrollableCount);
+                root.put("treeBlind", treeBlind);
+                root.put("popupOpen", popupOpen);
+                if (popupOpen) {
+                    JSONArray parr = new JSONArray();
+                    for (int[] pb : popupBoundsNorm) {
+                        parr.put(new JSONArray().put(pb[0]).put(pb[1]).put(pb[2]).put(pb[3]));
+                    }
+                    root.put("popups", parr);
+                }
                 root.put("snapshotId", snapshotId);
                 root.put("capturedAtMs", capturedAtMs);
                 root.put("sensitive", sensitive);
@@ -582,6 +624,10 @@ public class TalimAccessibilityService extends AccessibilityService {
                     .put("lastScreenshotError", lastScreenshotError)
                     .put("activePackage", snap.packageName).put("elementCount", snap.elements.size())
                     .put("scrollableCount", snap.scrollableCount)
+                    .put("treeBlind", snap.treeBlind)
+                    .put("popupOpen", snap.popupOpen)
+                    .put("a11yImeReady", A11yIme.isApiSupported())
+                    .put("a11yImeEditing", A11yIme.editing(svc))
                     .put("screenshotCapable", canShot).put("canGestures", canGestures)
                     .put("inOwnApp", inSelf)
                     .put("sensitive", snap.sensitive).put("sensitiveReason", snap.sensitiveReason)
@@ -620,6 +666,52 @@ public class TalimAccessibilityService extends AccessibilityService {
         return captureScreenSnapshot(true);
     }
 
+    /**
+     * Detects small floating TYPE_APPLICATION windows belonging to other apps (menus, popups, bubbles).
+     * Does NOT filter out active/focused windows because long-press/context menus take focus.
+     */
+    private List<int[]> detectPopups(int screenW, int screenH) {
+        List<int[]> out = new ArrayList<>();
+        if (screenW <= 0 || screenH <= 0) return out;
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows == null || windows.isEmpty()) return out;
+            long screenArea = (long) screenW * screenH;
+            String myPkg = getPackageName();
+            Rect r = new Rect();
+            for (AccessibilityWindowInfo win : windows) {
+                if (win == null) continue;
+                if (win.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo root = null;
+                String pkg = "";
+                try {
+                    root = win.getRoot();
+                    pkg = (root != null && root.getPackageName() != null) ? root.getPackageName().toString() : "";
+                } catch (Throwable ignored) {
+                } finally {
+                    if (root != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        try { root.recycle(); } catch (Throwable ignored) {}
+                    }
+                }
+                if (myPkg.equals(pkg) || isNoiseWindowPackage(pkg)) continue;
+                win.getBoundsInScreen(r);
+                if (r.width() <= 0 || r.height() <= 0) continue;
+                long area = (long) r.width() * r.height();
+                if (area > screenArea * 45L / 100L) continue;
+                if (r.height() > screenH * 6 / 10) continue;
+                out.add(new int[]{
+                        AimGridMath.clamp((int) Math.round(r.left * 1000.0 / screenW), 0, 1000),
+                        AimGridMath.clamp((int) Math.round(r.top * 1000.0 / screenH), 0, 1000),
+                        AimGridMath.clamp((int) Math.round(r.right * 1000.0 / screenW), 0, 1000),
+                        AimGridMath.clamp((int) Math.round(r.bottom * 1000.0 / screenH), 0, 1000)
+                });
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "detectPopups error: " + t.getMessage());
+        }
+        return out;
+    }
+
     public ScreenSnapshot captureScreenSnapshot(boolean updateActiveCache) {
         DisplayMetrics dm = getRealDisplayMetrics();
         List<ScreenElement> elements = new ArrayList<>();
@@ -648,6 +740,7 @@ public class TalimAccessibilityService extends AccessibilityService {
         long now = System.currentTimeMillis();
         long snapId = SNAPSHOT_SEQ.incrementAndGet();
         SensitiveCheck sc = detectSensitiveScreen(activePkg, elements);
+        List<int[]> popups = detectPopups(dm.widthPixels, dm.heightPixels);
         if (updateActiveCache) {
             lastSnapshot = Collections.unmodifiableList(elements);
             lastSnapshotPkg = activePkg;
@@ -660,6 +753,13 @@ public class TalimAccessibilityService extends AccessibilityService {
         sb.append("App: ").append(activePkg.isEmpty() ? "unknown" : activePkg)
                 .append(" (").append(dm.widthPixels).append("x").append(dm.heightPixels).append(")");
         if (sc.sensitive) sb.append(" [SENSITIVE: ").append(sc.reason).append(']');
+        if (!popups.isEmpty()) {
+            sb.append(" [POPUP OPEN: ").append(popups.size())
+                    .append(" floating menu/dialog — back may close the page underneath]");
+        }
+        if (elements.size() <= 6) {
+            sb.append(" [TREE BLIND: use A1..H12 aim grid]");
+        }
         sb.append('\n');
         for (ScreenElement el : elements) {
             sb.append('[').append(el.index).append("] ").append(el.shortClass());
@@ -671,7 +771,7 @@ public class TalimAccessibilityService extends AccessibilityService {
             if (!flags.isEmpty()) sb.append(" {").append(flags.trim()).append('}');
             sb.append(" @(").append(el.centerX()).append(',').append(el.centerY()).append(")\n");
         }
-        return new ScreenSnapshot(activePkg, lastClass, dm.widthPixels, dm.heightPixels, elements, sb.toString().trim(), sc.sensitive, sc.reason, snapId, now);
+        return new ScreenSnapshot(activePkg, lastClass, dm.widthPixels, dm.heightPixels, elements, sb.toString().trim(), sc.sensitive, sc.reason, snapId, now, popups);
     }
 
     /**
@@ -679,11 +779,17 @@ public class TalimAccessibilityService extends AccessibilityService {
      * tree immediately after, keeping vision pixels and element coordinates synchronized.
      */
     public SynchronizedFrame captureSynchronizedFrame(int maxWidth, int jpegQuality, boolean wantScreenshot) {
+        return captureSynchronizedFrame(maxWidth, jpegQuality, wantScreenshot, false);
+    }
+
+    public SynchronizedFrame captureSynchronizedFrame(int maxWidth, int jpegQuality, boolean wantScreenshot, boolean drawAimGrid) {
         String jpeg = null;
         String shotErr = "";
         long shotTs = 0L;
         if (wantScreenshot) {
-            jpeg = captureScreenshotBase64(maxWidth, jpegQuality);
+            jpeg = drawAimGrid
+                    ? captureAimGridScreenshotBase64(maxWidth, jpegQuality)
+                    : captureScreenshotBase64(maxWidth, jpegQuality);
             shotErr = jpeg == null ? lastScreenshotError : "";
             shotTs = jpeg != null ? lastScreenshotAtMs : 0L;
         }
@@ -797,7 +903,55 @@ public class TalimAccessibilityService extends AccessibilityService {
         }
     }
 
-    public String captureScreenshotBase64(int maxWidth, int jpegQuality) {
+    private boolean shouldHideOverlayForPoint(float x1, float y1, float x2, float y2) {
+        OverlayVisibilityBridge ob = overlayBridge;
+        if (ob == null) return false;
+        try {
+            Rect orb = ob.getOverlayBoundsOnScreen();
+            if (orb == null || orb.isEmpty()) return false;
+            Rect padded = new Rect(orb.left - 36, orb.top - 36, orb.right + 36, orb.bottom + 36);
+            return padded.contains(Math.round(x1), Math.round(y1))
+                    || padded.contains(Math.round(x2), Math.round(y2))
+                    || Rect.intersects(padded, new Rect(
+                    Math.round(Math.min(x1, x2)), Math.round(Math.min(y1, y2)),
+                    Math.round(Math.max(x1, x2)), Math.round(Math.max(y1, y2))));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private Rect getOverlayMaskRect() {
+        OverlayVisibilityBridge ob = overlayBridge;
+        if (ob == null) return null;
+        try {
+            Rect r = ob.getOverlayBoundsOnScreen();
+            return (r != null && !r.isEmpty()) ? r : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private boolean hideOverlayTemporarilyIfWorker(boolean needHide) {
+        if (!needHide || Looper.myLooper() == Looper.getMainLooper()) return false;
+        OverlayVisibilityBridge ob = overlayBridge;
+        if (ob == null) return false;
+        try {
+            ob.setOverlayTemporarilyHidden(true);
+            try { Thread.sleep(OVERLAY_HIDE_SETTLE_MS); } catch (InterruptedException ignored) {}
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void restoreOverlayIfHidden(boolean wasHidden) {
+        if (!wasHidden) return;
+        OverlayVisibilityBridge ob = overlayBridge;
+        if (ob == null) return;
+        try { ob.setOverlayTemporarilyHidden(false); } catch (Throwable ignored) {}
+    }
+
+    private Bitmap captureScreenshotBitmap() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             lastScreenshotError = "Screenshot vision requires Android 11+ (API 30).";
             recordActionStatus(false, "screenshot", lastScreenshotError);
@@ -823,51 +977,46 @@ public class TalimAccessibilityService extends AccessibilityService {
                     return null;
                 }
             }
-            String shot = captureScreenshotOnce(maxWidth, jpegQuality, false);
-            if (shot == null && lastScreenshotError.contains("(code 3)")) {
-                // Single controlled retry after rate-limit interval expires
+            Bitmap bmp = captureScreenshotBitmapOnce(false);
+            if (bmp == null && lastScreenshotError.contains("(code 3)")) {
                 try { Thread.sleep(1300L); } catch (InterruptedException ignored) { return null; }
-                shot = captureScreenshotOnce(maxWidth, jpegQuality, true);
-            } else if (shot == null && lastScreenshotError.contains("(code 5)")) {
-                // Single controlled retry after transient ColorOS animation/window transition
+                bmp = captureScreenshotBitmapOnce(true);
+            } else if (bmp == null && lastScreenshotError.contains("(code 5)")) {
                 try { Thread.sleep(400L); } catch (InterruptedException ignored) { return null; }
-                shot = captureScreenshotOnce(maxWidth, jpegQuality, true);
+                bmp = captureScreenshotBitmapOnce(true);
             }
-            return shot;
+            return bmp;
         }
     }
 
-    private String captureScreenshotOnce(int maxWidth, int jpegQuality, boolean isRetry) {
+    private Bitmap captureScreenshotBitmapOnce(boolean isRetry) {
         lastScreenshotAttemptMs = System.currentTimeMillis();
         final CountDownLatch latch = new CountDownLatch(1);
-        final AtomicReference<String> result = new AtomicReference<>(null);
+        final AtomicReference<Bitmap> result = new AtomicReference<>(null);
         final AtomicReference<String> errRef = new AtomicReference<>("");
+        boolean hidOrb = hideOverlayTemporarilyIfWorker(true);
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, bgExecutor, new TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(ScreenshotResult screenshot) {
-                    Bitmap hw = null, sw = null, scaled = null;
+                    Bitmap hw = null;
                     try {
                         hw = Bitmap.wrapHardwareBuffer(screenshot.getHardwareBuffer(), screenshot.getColorSpace());
                         if (hw != null) {
-                            sw = hw.copy(Bitmap.Config.ARGB_8888, false);
-                            int w = sw.getWidth(), h = sw.getHeight();
-                            scaled = (w > maxWidth && maxWidth > 0)
-                                    ? Bitmap.createScaledBitmap(sw, maxWidth, Math.max(1, (int) ((long) h * maxWidth / w)), true)
-                                    : sw;
-                            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                            scaled.compress(Bitmap.CompressFormat.JPEG, Math.max(30, Math.min(90, jpegQuality)), baos);
-                            result.set(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP));
+                            Bitmap sw = hw.copy(Bitmap.Config.ARGB_8888, false);
+                            if (sw != null) {
+                                result.set(sw);
+                            } else {
+                                errRef.set("Bitmap software copy returned null.");
+                            }
                         } else {
                             errRef.set("HardwareBuffer wrap returned null.");
                         }
                     } catch (Throwable t) {
-                        errRef.set("Screenshot encode error: " + t.getMessage());
+                        errRef.set("Screenshot decode error: " + t.getMessage());
                         Log.w(TAG, errRef.get());
                     } finally {
                         try { screenshot.getHardwareBuffer().close(); } catch (Throwable ignored) {}
-                        if (scaled != null && scaled != sw) scaled.recycle();
-                        if (sw != null) sw.recycle();
                         if (hw != null) hw.recycle();
                         latch.countDown();
                     }
@@ -884,14 +1033,16 @@ public class TalimAccessibilityService extends AccessibilityService {
                 errRef.set("Screenshot timed out after 4s (display/OEM throttle).");
             }
         } catch (Throwable t) {
-            errRef.set("captureScreenshotBase64 error: " + t.getMessage());
+            errRef.set("captureScreenshotBitmap error: " + t.getMessage());
             Log.w(TAG, errRef.get());
+        } finally {
+            restoreOverlayIfHidden(hidOrb);
         }
-        String shot = result.get();
-        if (shot != null && !shot.isEmpty()) {
+        Bitmap shot = result.get();
+        if (shot != null) {
             lastScreenshotError = "";
             lastScreenshotAtMs = System.currentTimeMillis();
-            recordActionStatus(true, "screenshot", "Captured vision frame (" + shot.length() + " b64 chars)");
+            lastPixelSignature = AimGridHelper.signatureOf(shot, hidOrb ? null : getOverlayMaskRect());
             return shot;
         }
         String finalErr = errRef.get().isEmpty() ? "Screenshot returned empty frame." : errRef.get();
@@ -900,17 +1051,128 @@ public class TalimAccessibilityService extends AccessibilityService {
         return null;
     }
 
+    private String encodeBitmapJpeg(Bitmap src, int maxWidth, int jpegQuality, boolean drawAimGrid) {
+        Bitmap scaled = null, gridded = null;
+        try {
+            int w = src.getWidth(), h = src.getHeight();
+            scaled = (w > maxWidth && maxWidth > 0)
+                    ? Bitmap.createScaledBitmap(src, maxWidth, Math.max(1, (int) ((long) h * maxWidth / w)), true)
+                    : src;
+            Bitmap toCompress = scaled;
+            if (drawAimGrid) {
+                gridded = AimGridHelper.withAimGrid(scaled, false);
+                if (gridded != null) toCompress = gridded;
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            toCompress.compress(Bitmap.CompressFormat.JPEG, Math.max(30, Math.min(90, jpegQuality)), baos);
+            String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+            recordActionStatus(true, drawAimGrid ? "screenshot_grid" : "screenshot",
+                    "Captured vision frame (" + b64.length() + " b64 chars)");
+            return b64;
+        } catch (Throwable t) {
+            lastScreenshotError = "Screenshot encode error: " + t.getMessage();
+            recordActionStatus(false, "screenshot", lastScreenshotError);
+            return null;
+        } finally {
+            if (gridded != null && gridded != scaled && gridded != src) gridded.recycle();
+            if (scaled != null && scaled != src) scaled.recycle();
+        }
+    }
+
+    public String captureScreenshotBase64(int maxWidth, int jpegQuality) {
+        Bitmap bmp = captureScreenshotBitmap();
+        if (bmp == null) return null;
+        try {
+            return encodeBitmapJpeg(bmp, maxWidth, jpegQuality, false);
+        } finally {
+            bmp.recycle();
+        }
+    }
+
+    public String captureAimGridScreenshotBase64(int maxWidth, int jpegQuality) {
+        Bitmap bmp = captureScreenshotBitmap();
+        if (bmp == null) return null;
+        try {
+            return encodeBitmapJpeg(bmp, maxWidth, jpegQuality, true);
+        } finally {
+            bmp.recycle();
+        }
+    }
+
+    /** Captures a magnified crop around a cell/part or normalized coordinate with lowercase a1..h12 grid & magenta crosshair. */
+    public JSONObject zoomRegionDetailed(String on, int rawX, int rawY, String cell, String part, int wNorm, int hNorm) {
+        JSONObject out = new JSONObject();
+        try {
+            int[] activeZoom = (lastZoomRegionNorm != null && (System.currentTimeMillis() - lastZoomAtMs) < ZOOM_TTL_MS)
+                    ? lastZoomRegionNorm : null;
+            AimGridMath.AimPoint pt = AimGridMath.resolveAim(on, rawX, rawY, cell, part, activeZoom);
+            if (!pt.isOk()) {
+                return out.put("ok", false).put("error", pt.error);
+            }
+            Bitmap bmp = captureScreenshotBitmap();
+            if (bmp == null) {
+                return out.put("ok", false).put("error", lastScreenshotError.isEmpty() ? "Screenshot unavailable" : lastScreenshotError);
+            }
+            try {
+                int regW = wNorm > 0 ? wNorm : (2 * AimGridMath.NORM_MAX / AimGridMath.GRID_COLS);
+                int regH = hNorm > 0 ? hNorm : (2 * AimGridMath.NORM_MAX / AimGridMath.GRID_ROWS);
+                AimGridHelper.ZoomResult zr = AimGridHelper.cropRegionWithCrosshair(
+                        bmp, pt.normX, pt.normY, regW, regH, 960, 72, true);
+                if (zr == null) {
+                    return out.put("ok", false).put("error", "Could not crop magnified region");
+                }
+                lastZoomRegionNorm = zr.regionNorm;
+                lastZoomAtMs = System.currentTimeMillis();
+                return out.put("ok", true)
+                        .put("jpegBase64", zr.jpegBase64)
+                        .put("aimedAt", pt.label)
+                        .put("width", zr.width)
+                        .put("height", zr.height)
+                        .put("region", new JSONArray().put(zr.regionNorm[0]).put(zr.regionNorm[1]).put(zr.regionNorm[2]).put(zr.regionNorm[3]))
+                        .put("zoomHint", "MAGNIFIED REGION with lowercase grid (a1..h12) and magenta crosshair at " + pt.label
+                                + ". If crosshair sits on target, tap with the same cell+part; otherwise tap a lowercase cell (a1..h12) with on=\"zoom\".");
+            } finally {
+                bmp.recycle();
+            }
+        } catch (Throwable t) {
+            try { return out.put("ok", false).put("error", t.getMessage()); } catch (Exception ignored) { return out; }
+        }
+    }
+
+    private float[] captureQuickPixelSignature() {
+        if (Looper.myLooper() == Looper.getMainLooper()) return null;
+        Bitmap bmp = captureScreenshotBitmap();
+        if (bmp == null) return null;
+        try {
+            return AimGridHelper.signatureOf(bmp, getOverlayMaskRect());
+        } finally {
+            bmp.recycle();
+        }
+    }
+
     // =========================================================================
     // FULL REAL NODE ACTIONS (PRIMARY) + DEADLOCK-FREE GESTURES (FALLBACK)
     // =========================================================================
 
     private boolean verifyUiStateChanged(String beforeSig) {
-        if (beforeSig == null || beforeSig.isEmpty() || Looper.myLooper() == Looper.getMainLooper()) {
+        return verifyUiStateChanged(beforeSig, null);
+    }
+
+    private boolean verifyUiStateChanged(String beforeSig, float[] beforePx) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             return false;
         }
-        try { Thread.sleep(220L); } catch (InterruptedException ignored) { return false; }
+        try { Thread.sleep(240L); } catch (InterruptedException ignored) { return false; }
         ScreenSnapshot after = captureScreenSnapshot(false);
-        return !beforeSig.equals(after.stateSignature());
+        if (beforeSig != null && !beforeSig.isEmpty() && !beforeSig.equals(after.stateSignature())) {
+            return true;
+        }
+        // Fallback for blind trees (games, canvas, WebViews, video players) using coarse luma cell diffs
+        if (beforePx != null && after.treeBlind) {
+            float[] afterPx = captureQuickPixelSignature();
+            return afterPx != null && AimGridMath.pixelsMoved(beforePx, afterPx);
+        }
+        return false;
     }
 
     public ActionResult clickNodeByIndexDetailed(int index) {
@@ -1204,6 +1466,22 @@ public class TalimAccessibilityService extends AccessibilityService {
             return new ActionResult(false, "guard", "Blocked typing into password field", true);
         }
         target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+
+        // Primary zero-setup channel on Android 13+: AccessibilityService.getInputMethod()
+        // Never double-types if the editor returns a non-null buffer mismatch.
+        if (Looper.myLooper() != Looper.getMainLooper() && A11yIme.isApiSupported()) {
+            String readBack = A11yIme.replace(this, text);
+            if (readBack != null) {
+                if (readBack.equals(text)) {
+                    recordActionStatus(true, A11yIme.VIA, "Typed & verified via Accessibility IME");
+                    return new ActionResult(true, A11yIme.VIA, "Text entered & verified via Accessibility IME", false, true);
+                }
+                String msg = "Accessibility IME readback mismatch (editor holds '" + truncate(readBack, 40) + "')";
+                recordActionStatus(false, A11yIme.VIA, msg);
+                return new ActionResult(false, A11yIme.VIA, msg, false, false);
+            }
+        }
+
         Bundle args = new Bundle();
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
         if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
@@ -1218,10 +1496,60 @@ public class TalimAccessibilityService extends AccessibilityService {
                 }
             }
         } catch (Throwable ignored) {}
-        return new ActionResult(false, "ACTION_SET_TEXT", "Target field rejected ACTION_SET_TEXT & ACTION_PASTE", false);
+        return new ActionResult(false, "ACTION_SET_TEXT", "Target field rejected A11y IME, ACTION_SET_TEXT & ACTION_PASTE", false);
     }
 
-    public boolean tap(float x, float y) { return dispatchSingleStroke(x, y, x, y, 70); }
+    private String guardBlindRepetition(int px, int py) {
+        long now = System.currentTimeMillis();
+        synchronized (LOOP_LOCK) {
+            if (now - lastLoopSweepMs > AimGridMath.LOOP_WINDOW_MS) {
+                LOOP_SPOTS.clear();
+                lastLoopSweepMs = now;
+            }
+            String key = AimGridMath.bucketKey(px, py);
+            int n = (LOOP_SPOTS.containsKey(key) ? LOOP_SPOTS.get(key) : 0) + 1;
+            LOOP_SPOTS.put(key, n);
+            if (n > AimGridMath.LOOP_MAX_TRIES) {
+                return "Repetition guard stopped 4th blind tap at same spot (" + px + "," + py
+                        + "). Try zoom_region or ask user for guidance.";
+            }
+        }
+        return null;
+    }
+
+    /** Resolves an aim grid cell ("D7" or lowercase zoom "d7") + part ("lower-right") or 0..1000 xy and taps safely. */
+    public ActionResult tapAimDetailed(String on, int rawX, int rawY, String cell, String part) {
+        if (!hasCapability(AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES)) {
+            return new ActionResult(false, "blocked", "Gesture capability missing — re-enable Talim AI in Accessibility Settings.", false);
+        }
+        if (isStrictBankingOrOtpScreen(lastSnapshotPkg, lastSnapshotSensitiveReason)) {
+            return new ActionResult(false, "guard", "Sensitive screen guard paused coordinate tap: " + lastSnapshotSensitiveReason, true);
+        }
+        int[] activeZoom = (lastZoomRegionNorm != null && (System.currentTimeMillis() - lastZoomAtMs) < ZOOM_TTL_MS)
+                ? lastZoomRegionNorm : null;
+        AimGridMath.AimPoint pt = AimGridMath.resolveAim(on, rawX, rawY, cell, part, activeZoom);
+        if (!pt.isOk()) {
+            return new ActionResult(false, "aim_error", pt.error, false);
+        }
+        DisplayMetrics dm = getRealDisplayMetrics();
+        int px = AimGridMath.normToPixel(pt.normX, dm.widthPixels);
+        int py = AimGridMath.normToPixel(pt.normY, dm.heightPixels);
+        String loopErr = guardBlindRepetition(px, py);
+        if (loopErr != null) {
+            recordActionStatus(false, "tap_aim_guard", loopErr);
+            return new ActionResult(false, "loop_guard", loopErr, false);
+        }
+        String beforeSig = lastSnapshotPkg + ":" + lastSnapshot.size();
+        float[] beforePx = (lastSnapshot.size() <= 6) ? lastPixelSignature : null;
+        boolean ok = tap(px, py);
+        boolean changed = ok && verifyUiStateChanged(beforeSig, beforePx);
+        return new ActionResult(ok, "tap_aim",
+                ok ? ("Tapped " + pt.label + " @(" + px + "," + py + ")" + (changed ? " (verified)" : " (screen unchanged)"))
+                        : "Gesture cancelled by OS at " + pt.label,
+                false, changed);
+    }
+
+    public boolean tap(float x, float y) { return dispatchSingleStroke(x, y, x, y, POINT_TAP_MIN_DURATION_MS); }
     public boolean longPress(float x, float y, long durationMs) { return dispatchSingleStroke(x, y, x, y, Math.max(550, durationMs)); }
     public boolean doubleTap(float x, float y) {
         boolean first = tap(x, y);
@@ -1250,7 +1578,8 @@ public class TalimAccessibilityService extends AccessibilityService {
         float cx2 = Math.max(edgeX, Math.min(dm.widthPixels - edgeX, x2));
         float cy2 = Math.max(safeTop, Math.min(dm.heightPixels - safeBot, y2));
 
-        long safeDur = (cx1 == cx2 && cy1 == cy2) ? Math.max(100L, durationMs) : Math.max(160L, durationMs);
+        // 150ms minimum for point taps prevents touch-filtering surfaces from silently dropping short taps
+        long safeDur = (cx1 == cx2 && cy1 == cy2) ? Math.max(POINT_TAP_MIN_DURATION_MS, durationMs) : Math.max(160L, durationMs);
         Path path = new Path();
         path.moveTo(cx1, cy1);
         path.lineTo(cx2, cy2);
@@ -1274,25 +1603,28 @@ public class TalimAccessibilityService extends AccessibilityService {
             return dispatched;
         }
 
+        // gestureGuard: hide our Floating Orb briefly when it overlaps the target stroke so Android
+        // does not mark the synthetic touch event as obscured for strict foreground apps.
+        boolean hidOrb = hideOverlayTemporarilyIfWorker(shouldHideOverlayForPoint(cx1, cy1, cx2, cy2));
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicBoolean ok = new AtomicBoolean(false);
-        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription gd) {
-                ok.set(true);
-                recordActionStatus(true, "dispatchGesture", "Stroke completed");
-                latch.countDown();
-            }
-            @Override public void onCancelled(GestureDescription gd) {
-                ok.set(false);
-                recordActionStatus(false, "dispatchGesture", "Gesture cancelled by Android/OEM skin");
-                latch.countDown();
-            }
-        }, cbHandler);
-        if (!dispatched) {
-            recordActionStatus(false, "dispatchGesture", "OS rejected gesture dispatch (check Accessibility & restricted settings)");
-            return false;
-        }
         try {
+            boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+                @Override public void onCompleted(GestureDescription gd) {
+                    ok.set(true);
+                    recordActionStatus(true, "dispatchGesture", "Stroke completed" + (hidOrb ? " (orb guarded)" : ""));
+                    latch.countDown();
+                }
+                @Override public void onCancelled(GestureDescription gd) {
+                    ok.set(false);
+                    recordActionStatus(false, "dispatchGesture", "Gesture cancelled by Android/OEM skin");
+                    latch.countDown();
+                }
+            }, cbHandler);
+            if (!dispatched) {
+                recordActionStatus(false, "dispatchGesture", "OS rejected gesture dispatch (check Accessibility & restricted settings)");
+                return false;
+            }
             boolean done = latch.await(safeDur + 1800L, TimeUnit.MILLISECONDS);
             if (!done) {
                 recordActionStatus(false, "dispatchGesture", "Gesture timed out after " + (safeDur + 1800L) + "ms");
@@ -1301,6 +1633,8 @@ public class TalimAccessibilityService extends AccessibilityService {
         } catch (InterruptedException ignored) {
             recordActionStatus(false, "dispatchGesture", "Gesture wait interrupted");
             return false;
+        } finally {
+            restoreOverlayIfHidden(hidOrb);
         }
         return ok.get();
     }
@@ -1323,6 +1657,13 @@ public class TalimAccessibilityService extends AccessibilityService {
     }
 
     public boolean pressEnterOnFocused() {
+        if (A11yIme.isApiSupported()) {
+            if (A11yIme.editorAction(this)) return true;
+            if (A11yIme.sendsOnlyFromButton(this)) {
+                recordActionStatus(false, "enter", "Editor declares IME_FLAG_NO_ENTER_ACTION — tap its Send/Search button directly.");
+                return false;
+            }
+        }
         for (AccessibilityNodeInfo root : getTargetApplicationRoots(true)) {
             AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
             if (target == null) target = findFirstEditable(root);

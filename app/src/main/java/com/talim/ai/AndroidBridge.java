@@ -73,7 +73,7 @@ public class AndroidBridge {
     @JavascriptInterface public String ping() {
         try {
             return new JSONObject().put("ok", true).put("native", true)
-                    .put("version", "1.7.4").put("sdkInt", Build.VERSION.SDK_INT).toString();
+                    .put("version", "1.8.0").put("sdkInt", Build.VERSION.SDK_INT).toString();
         } catch (Throwable t) { return errJson(t.getMessage()); }
     }
 
@@ -116,7 +116,7 @@ public class AndroidBridge {
 
     @JavascriptInterface public void syncFirebaseBackupAsync(String payloadJson, int itemCount) {
         new Thread(() -> {
-            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.7.4");
+            JSONObject res = cloudAuth.syncBackupToFirestore(payloadJson, itemCount, "1.8.0");
             emitJs("onNativeFirebaseSyncResult", res.toString());
             emitJs("onNativeFirebaseAuthStatus", cloudAuth.getStatusJson().toString());
         }, "TalimFbSync").start();
@@ -627,6 +627,9 @@ public class AndroidBridge {
                 }
                 case "type_node": return acc.typeIntoNodeDetailed(req.optInt("index", -1), req.optString("text", "")).toJson(type).toString();
                 case "type": return acc.typeIntoFocusedDetailed(req.optString("text", "")).toJson(type).toString();
+                case "tap_aim":
+                    return acc.tapAimDetailed(req.optString("on", ""), req.optInt("x", 0), req.optInt("y", 0),
+                            req.optString("cell", ""), req.optString("part", "")).toJson(type).toString();
                 case "back": case "home": case "recents": case "screenshot": case "notifications": case "quick_settings": case "lock": case "power_dialog":
                     return acc.performGlobalDetailed(type).toJson(type).toString();
                 default: return errJson("Unsupported screen action: " + type);
@@ -723,6 +726,45 @@ public class AndroidBridge {
         });
     }
     @JavascriptInterface public void stopScreenAgent() { agent.stop(); }
+
+    @JavascriptInterface public String tapAimJson(String on, int x, int y, String cell, String part) {
+        try {
+            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+            if (acc == null) return errJson("Accessibility OFF — Control tab se live enable karo.");
+            return acc.tapAimDetailed(on, x, y, cell, part).toJson("tap_aim").toString();
+        } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String zoomScreenRegionJson(String on, int x, int y, String cell, String part, int wNorm, int hNorm) {
+        try {
+            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+            if (acc == null) return errJson("Accessibility OFF — Control tab se live enable karo.");
+            return acc.zoomRegionDetailed(on, x, y, cell, part, wNorm, hNorm).toString();
+        } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public String getA11yImeStatusJson() {
+        try {
+            TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
+            return new JSONObject()
+                    .put("ok", true)
+                    .put("apiSupported", A11yIme.isApiSupported())
+                    .put("serviceConnected", acc != null)
+                    .put("editing", acc != null && A11yIme.editing(acc))
+                    .put("sendsOnlyFromButton", acc != null && A11yIme.sendsOnlyFromButton(acc))
+                    .toString();
+        } catch (Throwable t) { return errJson(t.getMessage()); }
+    }
+
+    @JavascriptInterface public void triageNotificationAsync(int index) {
+        new Thread(() -> {
+            try {
+                emitJs("onNativeNotificationTriage", TalimNotificationListener.triageRecentItem(gemini, index).toString());
+            } catch (Throwable t) {
+                emitJs("onNativeNotificationTriage", errJson(t.getMessage()));
+            }
+        }, "TalimNotifTriage").start();
+    }
 
     // -------------------------------------------------------------------------
     // NOTIFICATIONS, DUAL INDIAN VOICE PACKS & "TALIM" WAKE-WORD SESSION

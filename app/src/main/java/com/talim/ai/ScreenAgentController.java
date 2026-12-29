@@ -325,6 +325,8 @@ public class ScreenAgentController {
             }
             List<String> stepHistory = new ArrayList<>();
             boolean prevStepFailed = false;
+            String pendingZoomJpeg = null;
+            String pendingZoomHint = "";
             try {
                 for (int step = 1; step <= MAX_STEPS && running.get(); step++) {
                     TalimAccessibilityService acc = TalimAccessibilityService.getInstance();
@@ -333,19 +335,30 @@ public class ScreenAgentController {
                         return;
                     }
 
-                    TalimAccessibilityService.ScreenSnapshot probe = acc.captureScreenSnapshot(false);
-                    boolean shouldCaptureVision = prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true)
-                            && ((useVision && (step == 1 || probe.elements.size() < 6 || prevStepFailed))
+                    TalimAccessibilityService.ScreenSnapshot snap;
+                    String jpeg;
+                    String zoomHintThisTurn = "";
+                    if (pendingZoomJpeg != null) {
+                        snap = acc.captureScreenSnapshot(false);
+                        jpeg = pendingZoomJpeg;
+                        zoomHintThisTurn = pendingZoomHint;
+                        pendingZoomJpeg = null;
+                        pendingZoomHint = "";
+                    } else {
+                        TalimAccessibilityService.ScreenSnapshot probe = acc.captureScreenSnapshot(false);
+                        boolean shouldCaptureVision = prefs.getBoolean(SecurePrefs.K_USE_VISION_SCREEN, true)
+                                && ((useVision && (step == 1 || probe.treeBlind || prevStepFailed))
                                 || (!useVision && probe.elements.size() < 4));
-                    TalimAccessibilityService.SynchronizedFrame frame =
-                            acc.captureSynchronizedFrame(720, 62, shouldCaptureVision);
-                    TalimAccessibilityService.ScreenSnapshot snap = frame.snapshot;
-                    String jpeg = frame.jpegBase64;
-                    if (shouldCaptureVision && jpeg == null && callback != null && !frame.screenshotError.isEmpty()) {
-                        callback.onStep(step, "screenshot_skip", "Vision skipped: " + frame.screenshotError, 0L);
+                        TalimAccessibilityService.SynchronizedFrame frame =
+                                acc.captureSynchronizedFrame(720, 66, shouldCaptureVision, true);
+                        snap = frame.snapshot;
+                        jpeg = frame.jpegBase64;
+                        if (shouldCaptureVision && jpeg == null && callback != null && !frame.screenshotError.isEmpty()) {
+                            callback.onStep(step, "screenshot_skip", "Vision skipped: " + frame.screenshotError, 0L);
+                        }
                     }
 
-                    GeminiClient.GeminiReply reply = gemini.decideScreenAction(goal, snap, jpeg, stepHistory);
+                    GeminiClient.GeminiReply reply = gemini.decideScreenAction(goal, snap, jpeg, stepHistory, zoomHintThisTurn);
                     if (!running.get()) {
                         finish(callback, false, "Task ruk gaya (Stopped by user).");
                         return;
@@ -369,6 +382,9 @@ public class ScreenAgentController {
                     String thought = cmd.optString("thought", "").trim();
                     String statusReply = cmd.optString("reply", thought).trim();
                     String textArg = cmd.optString("text", "");
+                    String cellArg = cmd.optString("cell", "");
+                    String partArg = cmd.optString("part", "");
+                    String onArg = cmd.optString("on", "");
                     int idx = cmd.optInt("index", -1);
                     float x = (float) cmd.optDouble("x", 0);
                     float y = (float) cmd.optDouble("y", 0);
@@ -393,18 +409,38 @@ public class ScreenAgentController {
                         return;
                     }
 
+                    if (action.equals("zoom_region")) {
+                        JSONObject zr = acc.zoomRegionDetailed(onArg, Math.round(x), Math.round(y), cellArg, partArg, 0, 0);
+                        if (zr.optBoolean("ok", false)) {
+                            pendingZoomJpeg = zr.optString("jpegBase64", null);
+                            pendingZoomHint = zr.optString("zoomHint", "");
+                            String outcome = "OK:zoom_region " + zr.optString("aimedAt");
+                            if (callback != null) callback.onStep(step, action, statusReply + " [" + outcome + "]", reply.latencyMs);
+                            stepHistory.add("zoom_region(" + zr.optString("aimedAt") + ") -> OK");
+                            prevStepFailed = false;
+                            continue;
+                        } else {
+                            String err = "FAIL:zoom_region " + zr.optString("error", "unavailable");
+                            if (callback != null) callback.onStep(step, action, err, reply.latencyMs);
+                            stepHistory.add(err);
+                            prevStepFailed = true;
+                            continue;
+                        }
+                    }
+
                     String beforePkg = snap.packageName;
                     String stepNote = statusReply.isEmpty() ? action : statusReply;
-                    String outcome = executeStepDetailed(acc, action, idx, textArg, x, y, x2, y2);
-                    if (outcome.startsWith("GUARD:")) {
-                        finish(callback, false, outcome.substring(6).trim());
+                    String outcome = executeStepDetailed(acc, action, idx, textArg, cellArg, partArg, onArg, x, y, x2, y2);
+                    if (outcome.startsWith("GUARD:") || outcome.startsWith("LOOP:")) {
+                        finish(callback, false, outcome.substring(outcome.indexOf(':') + 1).trim());
                         return;
                     }
                     prevStepFailed = outcome.startsWith("FAIL:");
 
                     if (callback != null) callback.onStep(step, action, stepNote + " [" + outcome + "]", reply.latencyMs);
                     drive.appendOrbLog("[Agent] " + action + " -> " + outcome, "agent");
-                    stepHistory.add(action + (idx >= 0 ? "[" + idx + "]" : "") + (!textArg.isEmpty() ? " '" + textArg + "'" : "") + " -> " + outcome);
+                    stepHistory.add(action + (idx >= 0 ? "[" + idx + "]" : "") + (!cellArg.isEmpty() ? " " + cellArg : "")
+                            + (!textArg.isEmpty() ? " '" + textArg + "'" : "") + " -> " + outcome);
 
                     if (action.equals("open_app") && outcome.startsWith("OK:")) {
                         // Poll up to 2.4s until foreground package changes (handles slow ColorOS cold launches)
@@ -441,6 +477,8 @@ public class ScreenAgentController {
             case "tap_text":
             case "long_click_text":
             case "tap_xy":
+            case "tap_aim":
+            case "zoom_region":
             case "type_node":
             case "type_text":
             case "swipe":
@@ -489,7 +527,7 @@ public class ScreenAgentController {
 
     private String executeStepDetailed(
             TalimAccessibilityService acc, String action, int idx, String text,
-            float x, float y, float x2, float y2
+            String cell, String part, String on, float x, float y, float x2, float y2
     ) {
         TalimAccessibilityService.ActionResult r;
         switch (action) {
@@ -505,7 +543,18 @@ public class ScreenAgentController {
             case "long_click_text":
                 r = acc.longClickNodeByTextDetailed(text);
                 return r.sensitiveBlocked ? ("GUARD: " + r.reason) : ((r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason);
+            case "tap_aim":
+                r = acc.tapAimDetailed(on, Math.round(x), Math.round(y), cell, part);
+                if (r.sensitiveBlocked) return "GUARD: " + r.reason;
+                if ("loop_guard".equals(r.method)) return "LOOP: " + r.reason;
+                return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
             case "tap_xy":
+                if (cell != null && !cell.trim().isEmpty()) {
+                    r = acc.tapAimDetailed(on, Math.round(x), Math.round(y), cell, part);
+                    if (r.sensitiveBlocked) return "GUARD: " + r.reason;
+                    if ("loop_guard".equals(r.method)) return "LOOP: " + r.reason;
+                    return (r.ok ? "OK:" : "FAIL:") + r.method + " " + r.reason;
+                }
                 return acc.tap(x, y) ? "OK:tap_xy" : "FAIL:tap_xy";
             case "type_node":
                 r = acc.typeIntoNodeDetailed(idx, text);
